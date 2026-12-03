@@ -473,6 +473,17 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Serve bundled project zip for convenient download
+  app.get('/download/caregiver-schedule.zip', (_req: Request, res: Response) => {
+    const exportsDir = path.resolve(process.cwd(), 'exports');
+    const zipPath = path.join(exportsDir, 'caregiver-schedule.zip');
+    if (!zipPath.startsWith(exportsDir + path.sep) || !fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'ZIP 파일이 준비되지 않았습니다.' });
+      return;
+    }
+    res.download(zipPath, 'caregiver-schedule.zip');
+  });
+
   // Mount Vite in development, or serve static dist in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

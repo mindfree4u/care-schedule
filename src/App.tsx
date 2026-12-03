@@ -18,13 +18,16 @@ import { MatrixView } from './components/MatrixView.tsx';
 import { PersonalView } from './components/PersonalView.tsx';
 import {
   formatYearMonthLabel,
+  generateAutoRotationStaff,
   getDaysInYearMonth,
+  normalizeShiftsLength,
   SEED_DECEMBER_2026,
 } from './data/seedDecember2026.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import type {
   AdminAuthStatus,
   MonthlySchedule,
+  MonthStatus,
   MonthSummary,
   StaffScheduleRow,
 } from './types/schedule.ts';
@@ -49,14 +52,31 @@ function readCachedSchedules(): Record<string, MonthlySchedule> {
   return { [SEED_DECEMBER_2026.yearMonth]: SEED_DECEMBER_2026 };
 }
 
-function writeCachedSchedule(schedule: MonthlySchedule): void {
+function writeCachedSchedulesMap(map: Record<string, MonthlySchedule>): void {
   try {
-    const existing = readCachedSchedules();
-    existing[schedule.yearMonth] = schedule;
-    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(existing));
+    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // ignore storage errors
   }
+}
+
+function writeCachedSchedule(schedule: MonthlySchedule): void {
+  const existing = readCachedSchedules();
+  existing[schedule.yearMonth] = schedule;
+  writeCachedSchedulesMap(existing);
+}
+
+function summarizeCache(cache: Record<string, MonthlySchedule>): MonthSummary[] {
+  return Object.values(cache)
+    .sort((a, b) => b.yearMonth.localeCompare(a.yearMonth))
+    .map((m) => ({
+      yearMonth: m.yearMonth,
+      title: m.title,
+      status: m.status,
+      staffCount: m.staff.length,
+      daysInMonth: getDaysInYearMonth(m.yearMonth),
+      updatedAt: m.updatedAt,
+    }));
 }
 
 export default function App() {
@@ -64,6 +84,7 @@ export default function App() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const [activeTab, setActiveTab] = useState<AppTab>('personal');
+  const [isStaticHost, setIsStaticHost] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<AdminAuthStatus>({
     configured: false,
@@ -138,82 +159,97 @@ export default function App() {
       const res = await fetch('/api/admin/status', {
         headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
       });
-      if (res.ok) {
-        const data = (await res.json()) as AdminAuthStatus;
-        setAuthStatus(data);
-        if (!data.authenticated && tok) {
-          setAdminToken(null);
-        }
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        setIsStaticHost(true);
+        return;
+      }
+      setIsStaticHost(false);
+      const data = (await res.json()) as AdminAuthStatus;
+      setAuthStatus(data);
+      if (!data.authenticated && tok) {
+        setAdminToken(null);
       }
     } catch {
-      // keep offline state
+      setIsStaticHost(true);
     }
   }, [adminToken]);
 
   const fetchMonthSchedule = useCallback(
     async (ym: string, tokenOverride?: string | null) => {
-      try {
-        const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
-        const res = await fetch(`/api/months/${encodeURIComponent(ym)}`, {
-          headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { schedule: MonthlySchedule };
-          setCurrentSchedule(data.schedule);
-          setSelectedYearMonth(data.schedule.yearMonth);
-          writeCachedSchedule(data.schedule);
-          const maxDays = getDaysInYearMonth(data.schedule.yearMonth);
-          setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
-          return;
+      if (!isStaticHost) {
+        try {
+          const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
+          const res = await fetch(`/api/months/${encodeURIComponent(ym)}`, {
+            headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (res.ok && contentType.includes('application/json')) {
+            const data = (await res.json()) as { schedule: MonthlySchedule };
+            setCurrentSchedule(data.schedule);
+            setSelectedYearMonth(data.schedule.yearMonth);
+            writeCachedSchedule(data.schedule);
+            const maxDays = getDaysInYearMonth(data.schedule.yearMonth);
+            setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
+            return;
+          }
+        } catch {
+          // fallback to cache
         }
-      } catch {
-        // fallback to cache
       }
       const cache = readCachedSchedules();
       if (cache[ym]) {
         setCurrentSchedule(cache[ym]);
         setSelectedYearMonth(ym);
+        const maxDays = getDaysInYearMonth(ym);
+        setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
       }
     },
-    [adminToken]
+    [adminToken, isStaticHost]
   );
 
   const refreshMonths = useCallback(
     async (preferYm?: string, tokenOverride?: string | null) => {
-      try {
-        const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
-        const res = await fetch('/api/months', {
-          headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { months: MonthSummary[] };
-          if (Array.isArray(data.months) && data.months.length > 0) {
-            setMonths(data.months);
-            const targetYm =
-              preferYm && data.months.some((m) => m.yearMonth === preferYm)
-                ? preferYm
-                : data.months.some((m) => m.yearMonth === selectedYearMonth)
-                  ? selectedYearMonth
-                  : data.months[0].yearMonth;
-            await fetchMonthSchedule(targetYm, tok);
+      if (!isStaticHost) {
+        try {
+          const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
+          const res = await fetch('/api/months', {
+            headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (res.ok && contentType.includes('application/json')) {
+            const data = (await res.json()) as { months: MonthSummary[] };
+            if (Array.isArray(data.months) && data.months.length > 0) {
+              setMonths(data.months);
+              const targetYm =
+                preferYm && data.months.some((m) => m.yearMonth === preferYm)
+                  ? preferYm
+                  : data.months.some((m) => m.yearMonth === selectedYearMonth)
+                    ? selectedYearMonth
+                    : data.months[0].yearMonth;
+              await fetchMonthSchedule(targetYm, tok);
+              return;
+            }
           }
+        } catch {
+          // fallback to cache
         }
-      } catch {
-        const cache = readCachedSchedules();
-        const cachedList: MonthSummary[] = Object.values(cache)
-          .sort((a, b) => b.yearMonth.localeCompare(a.yearMonth))
-          .map((m) => ({
-            yearMonth: m.yearMonth,
-            title: m.title,
-            status: m.status,
-            staffCount: m.staff.length,
-            daysInMonth: getDaysInYearMonth(m.yearMonth),
-            updatedAt: m.updatedAt,
-          }));
-        if (cachedList.length > 0) setMonths(cachedList);
+      }
+      const cache = readCachedSchedules();
+      const cachedList = summarizeCache(cache);
+      if (cachedList.length > 0) {
+        setMonths(cachedList);
+        const targetYm =
+          preferYm && cache[preferYm]
+            ? preferYm
+            : cache[selectedYearMonth]
+              ? selectedYearMonth
+              : cachedList[0].yearMonth;
+        setCurrentSchedule(cache[targetYm]);
+        setSelectedYearMonth(targetYm);
       }
     },
-    [adminToken, fetchMonthSchedule, selectedYearMonth]
+    [adminToken, fetchMonthSchedule, isStaticHost, selectedYearMonth]
   );
 
   useEffect(() => {
@@ -233,6 +269,94 @@ export default function App() {
     setAuthStatus((prev) => ({ ...prev, authenticated: false }));
     refreshMonths(undefined, null);
     showToast('관리자 모드에서 로그아웃했습니다.');
+  };
+
+  const handleEnterLocalAdmin = () => {
+    setAdminToken('local-static-session');
+    setAuthStatus((prev) => ({ ...prev, authenticated: true }));
+    showToast('브라우저 로컬 편성 모드가 열렸습니다.');
+  };
+
+  const handleLocalSaveSchedule = (schedule: MonthlySchedule): MonthlySchedule => {
+    const saved: MonthlySchedule = { ...schedule, updatedAt: new Date().toISOString() };
+    writeCachedSchedule(saved);
+    const cache = readCachedSchedules();
+    setMonths(summarizeCache(cache));
+    setCurrentSchedule(saved);
+    return saved;
+  };
+
+  const handleLocalCreateMonth = (params: {
+    yearMonth: string;
+    mode: 'auto' | 'copy' | 'blank' | 'import';
+    sourceYearMonth?: string;
+    status: MonthStatus;
+    title?: string;
+    staff?: StaffScheduleRow[];
+    overwrite?: boolean;
+  }): { ok: boolean; error?: string; schedule?: MonthlySchedule } => {
+    const cache = readCachedSchedules();
+    if (cache[params.yearMonth] && !params.overwrite) {
+      return { ok: false, error: `${formatYearMonthLabel(params.yearMonth)} 근무표가 이미 존재합니다.` };
+    }
+    const daysInMonth = getDaysInYearMonth(params.yearMonth);
+    const allKeys = Object.keys(cache).sort().reverse();
+    const source =
+      (params.sourceYearMonth && cache[params.sourceYearMonth]) ||
+      (allKeys.length > 0 ? cache[allKeys[0]] : SEED_DECEMBER_2026);
+
+    let staffRows: StaffScheduleRow[];
+    if (params.mode === 'import' && params.staff) {
+      staffRows = params.staff.map((s) => ({
+        ...s,
+        shifts: normalizeShiftsLength(s.shifts, daysInMonth),
+      }));
+    } else if (params.mode === 'copy') {
+      staffRows = source.staff.map((s) => ({
+        ...s,
+        shifts: normalizeShiftsLength(s.shifts, daysInMonth),
+      }));
+    } else if (params.mode === 'auto') {
+      staffRows = generateAutoRotationStaff(
+        source.staff.map((s) => ({ id: s.id, name: s.name, group: s.group })),
+        params.yearMonth
+      );
+    } else {
+      staffRows = source.staff.map((s) => ({
+        ...s,
+        shifts: new Array<string>(daysInMonth).fill(''),
+      }));
+    }
+
+    const created: MonthlySchedule = {
+      yearMonth: params.yearMonth,
+      title: params.title || `${formatYearMonthLabel(params.yearMonth)} 근무표`,
+      status: params.status,
+      updatedAt: new Date().toISOString(),
+      staff: staffRows,
+    };
+    cache[params.yearMonth] = created;
+    writeCachedSchedulesMap(cache);
+    setMonths(summarizeCache(cache));
+    setCurrentSchedule(created);
+    setSelectedYearMonth(created.yearMonth);
+    return { ok: true, schedule: created };
+  };
+
+  const handleLocalDeleteMonth = (ym: string): { ok: boolean; error?: string } => {
+    const cache = readCachedSchedules();
+    if (Object.keys(cache).length <= 1) {
+      return { ok: false, error: '최소 1개 이상의 월별 근무표가 유지되어야 합니다.' };
+    }
+    delete cache[ym];
+    writeCachedSchedulesMap(cache);
+    const nextList = summarizeCache(cache);
+    setMonths(nextList);
+    if (nextList[0]) {
+      setCurrentSchedule(cache[nextList[0].yearMonth]);
+      setSelectedYearMonth(nextList[0].yearMonth);
+    }
+    return { ok: true };
   };
 
   const handleSelectMonth = async (ym: string) => {
@@ -427,11 +551,16 @@ export default function App() {
 
         {activeTab === 'admin' && (
           <AdminScheduleView
+            isStaticHost={isStaticHost}
             authStatus={authStatus}
             adminToken={adminToken}
             months={months}
             currentSchedule={currentSchedule}
             onAuthSuccess={handleAuthSuccess}
+            onEnterLocalAdmin={handleEnterLocalAdmin}
+            onLocalSaveSchedule={handleLocalSaveSchedule}
+            onLocalCreateMonth={handleLocalCreateMonth}
+            onLocalDeleteMonth={handleLocalDeleteMonth}
             onLogout={handleLogout}
             onSelectMonth={handleSelectMonth}
             onRefreshMonths={(targetYm) => refreshMonths(targetYm)}
@@ -482,7 +611,7 @@ export default function App() {
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
                 <img
-                  src="/pwa-192x192.png"
+                  src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
                   alt="근무표 앱 아이콘"
                   className="w-10 h-10 rounded-xl border border-slate-200"
                 />

@@ -43,11 +43,24 @@ import type {
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 
 interface AdminScheduleViewProps {
+  isStaticHost: boolean;
   authStatus: AdminAuthStatus;
   adminToken: string | null;
   months: MonthSummary[];
   currentSchedule: MonthlySchedule;
   onAuthSuccess: (token: string) => Promise<void>;
+  onEnterLocalAdmin: () => void;
+  onLocalSaveSchedule: (schedule: MonthlySchedule) => MonthlySchedule;
+  onLocalCreateMonth: (params: {
+    yearMonth: string;
+    mode: 'auto' | 'copy' | 'blank' | 'import';
+    sourceYearMonth?: string;
+    status: MonthStatus;
+    title?: string;
+    staff?: StaffScheduleRow[];
+    overwrite?: boolean;
+  }) => { ok: boolean; error?: string; schedule?: MonthlySchedule };
+  onLocalDeleteMonth: (ym: string) => { ok: boolean; error?: string };
   onLogout: () => void;
   onSelectMonth: (yearMonth: string) => Promise<void>;
   onRefreshMonths: (targetYm?: string) => Promise<void>;
@@ -62,11 +75,16 @@ interface ConflictWarning {
 }
 
 export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
+  isStaticHost,
   authStatus,
   adminToken,
   months,
   currentSchedule,
   onAuthSuccess,
+  onEnterLocalAdmin,
+  onLocalSaveSchedule,
+  onLocalCreateMonth,
+  onLocalDeleteMonth,
   onLogout,
   onSelectMonth,
   onRefreshMonths,
@@ -251,7 +269,57 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     }
   };
 
+  const handleDownloadProjectZip = async () => {
+    try {
+      const res = await fetch('/download/caregiver-schedule.zip');
+      if (!res.ok) {
+        onShowToast('ZIP 파일을 불러올 수 없습니다. AI Studio 상단의 다운로드 아이콘을 이용해 주세요.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'caregiver-schedule.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onShowToast('caregiver-schedule.zip 다운로드를 시작했습니다.');
+    } catch {
+      onShowToast('다운로드 중 오류가 발생했습니다.');
+    }
+  };
+
   if (!authStatus.authenticated || !adminToken) {
+    if (isStaticHost) {
+      return (
+        <div className="max-w-md mx-auto my-6 bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">정적 웹 로컬 편성 모드</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                GitHub Pages 등 정적 호스팅 환경에서는 편성 내용이 현재 브라우저에 저장됩니다.
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3">
+            작성한 월별 근무표는 기기 브라우저에 자동 저장되며, 상단의 <strong>JSON 백업 / 불러오기</strong> 또는 <strong>CSV 다운로드</strong>로 다른 기기와 공유할 수 있습니다.
+          </p>
+          <button
+            type="button"
+            onClick={onEnterLocalAdmin}
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold transition-colors"
+          >
+            로컬 관리자 편성 열기
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="max-w-md mx-auto my-6 bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
         <div className="flex items-center gap-3">
@@ -317,6 +385,18 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 : '관리자 로그인'}
           </button>
         </form>
+
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+          <span className="text-xs text-slate-500">GitHub 업로드용 전체 소스</span>
+          <button
+            type="button"
+            onClick={handleDownloadProjectZip}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>소스 ZIP 받기</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -359,6 +439,17 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   };
 
   const handleSaveSchedule = async (overrideStatus?: MonthStatus) => {
+    if (isStaticHost) {
+      const saved = onLocalSaveSchedule({
+        ...draft,
+        status: overrideStatus ?? draft.status,
+      });
+      setDraft(saved);
+      setDirty(false);
+      setUndoStack([]);
+      onShowToast(`${formatYearMonthLabel(saved.yearMonth)} 근무표가 브라우저에 저장되었습니다.`);
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -394,7 +485,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const handleTogglePublish = async () => {
     const nextStatus: MonthStatus = draft.status === 'published' ? 'draft' : 'published';
-    if (dirty) {
+    if (dirty || isStaticHost) {
       await handleSaveSchedule(nextStatus);
       return;
     }
@@ -423,6 +514,21 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const handleCreateMonth = async (e: React.FormEvent) => {
     e.preventDefault();
     const ym = `${newYear}-${String(newMonth).padStart(2, '0')}`;
+    if (isStaticHost) {
+      const result = onLocalCreateMonth({
+        yearMonth: ym,
+        mode: createMode,
+        sourceYearMonth: copySourceYm,
+        status: createStatus,
+      });
+      if (!result.ok) {
+        onShowToast(result.error || '새 월 생성 실패');
+        return;
+      }
+      setShowCreateModal(false);
+      onShowToast(`${formatYearMonthLabel(ym)} 근무표가 생성되었습니다.`);
+      return;
+    }
     setCreatingMonth(true);
     try {
       const res = await fetch('/api/months', {
@@ -455,6 +561,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   };
 
   const handleDeleteMonth = async () => {
+    if (isStaticHost) {
+      const result = onLocalDeleteMonth(draft.yearMonth);
+      if (!result.ok) {
+        onShowToast(result.error || '삭제하지 못했습니다.');
+        return;
+      }
+      setShowDeleteConfirm(false);
+      onShowToast(`${formatYearMonthLabel(draft.yearMonth)} 근무표가 삭제되었습니다.`);
+      return;
+    }
     try {
       const res = await fetch(`/api/months/${encodeURIComponent(draft.yearMonth)}`, {
         method: 'DELETE',
@@ -591,6 +707,22 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       const parsed = JSON.parse(text) as Partial<MonthlySchedule>;
       if (!parsed.yearMonth || !/^\d{4}-(0[1-9]|1[0-2])$/.test(parsed.yearMonth) || !Array.isArray(parsed.staff)) {
         onShowToast('올바른 근무표 JSON 파일이 아닙니다.');
+        return;
+      }
+      if (isStaticHost) {
+        const result = onLocalCreateMonth({
+          yearMonth: parsed.yearMonth,
+          title: parsed.title,
+          status: parsed.status || 'draft',
+          mode: 'import',
+          overwrite: true,
+          staff: parsed.staff,
+        });
+        if (!result.ok) {
+          onShowToast(result.error || '가져오기에 실패했습니다.');
+          return;
+        }
+        onShowToast(`${formatYearMonthLabel(parsed.yearMonth)} 근무표를 가져왔습니다.`);
         return;
       }
       const res = await fetch('/api/months', {
@@ -771,6 +903,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <Upload className="w-3.5 h-3.5" />
               <span>JSON 불러오기</span>
             </button>
+            {!isStaticHost && (
+              <button
+                type="button"
+                onClick={handleDownloadProjectZip}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>소스 ZIP 받기</span>
+              </button>
+            )}
             <input
               ref={fileInputRef}
               type="file"
