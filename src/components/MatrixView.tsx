@@ -1,0 +1,165 @@
+import React, { useMemo, useState } from 'react';
+import { MousePointerClick } from 'lucide-react';
+import { getMonthWeekdays, parseShift, STAFF_GROUPS } from '../data/seedDecember2026.ts';
+import type { MonthlySchedule, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
+import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
+
+interface MatrixViewProps {
+  schedule: MonthlySchedule;
+  favoriteStaffId: number | null;
+  highlightDay: number | null;
+  onJumpToStaff: (staffId: number) => void;
+  onOpenDayDetail: (staff: StaffScheduleRow, day: number) => void;
+}
+
+export const MatrixView: React.FC<MatrixViewProps> = ({
+  schedule,
+  favoriteStaffId,
+  highlightDay,
+  onJumpToStaff,
+  onOpenDayDetail,
+}) => {
+  const [groupFilter, setGroupFilter] = useState<'ALL' | StaffGroup>('ALL');
+  const weekdays = useMemo(() => getMonthWeekdays(schedule.yearMonth), [schedule.yearMonth]);
+
+  const filteredStaff = useMemo(() => {
+    if (groupFilter === 'ALL') return schedule.staff;
+    return schedule.staff.filter((s) => s.group === groupFilter);
+  }, [schedule.staff, groupFilter]);
+
+  return (
+    <div className="space-y-3">
+      <div className="bg-white rounded-2xl p-3 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setGroupFilter('ALL')}
+            className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+              groupFilter === 'ALL'
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            전체 ({schedule.staff.length})
+          </button>
+          {STAFF_GROUPS.map((grp) => {
+            const count = schedule.staff.filter((s) => s.group === grp).length;
+            const active = groupFilter === grp;
+            const baseColor =
+              grp === '노랑조'
+                ? 'bg-yellow-100 text-yellow-950 border-yellow-300'
+                : grp === '연보라조'
+                  ? 'bg-indigo-100 text-indigo-950 border-indigo-300'
+                  : 'bg-slate-200 text-slate-800 border-slate-300';
+            return (
+              <button
+                key={grp}
+                type="button"
+                onClick={() => setGroupFilter(grp)}
+                className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${baseColor} ${
+                  active ? 'ring-2 ring-indigo-600 font-bold' : 'opacity-85 hover:opacity-100'
+                }`}
+              >
+                {grp} ({count})
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-xs text-slate-500 inline-flex items-center gap-1">
+          <MousePointerClick className="w-3.5 h-3.5" />
+          이름 클릭 시 개인표 이동 · 셀 클릭 시 상세
+        </span>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-300 overflow-hidden">
+        <div className="matrix-scroll overflow-auto max-h-[72vh] relative">
+          <table className="border-collapse text-xs whitespace-nowrap w-full tabular-nums">
+            <thead className="sticky top-0 z-20 bg-slate-100 sticky-row-shadow">
+              <tr>
+                <th
+                  rowSpan={2}
+                  className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-2 py-2 text-center font-bold text-slate-800 w-9 min-w-[36px]"
+                >
+                  연번
+                </th>
+                <th
+                  rowSpan={2}
+                  className="sticky left-[36px] z-30 bg-slate-200 border border-slate-300 px-2.5 py-2 text-center font-bold text-slate-800 min-w-[92px] sticky-col-shadow"
+                >
+                  성명
+                </th>
+                {weekdays.map((w) => {
+                  const isToday = highlightDay === w.day;
+                  const color = w.dow === 0 ? 'text-red-600' : w.dow === 6 ? 'text-blue-600' : 'text-slate-800';
+                  return (
+                    <th
+                      key={`d-${w.day}`}
+                      className={`border border-slate-300 px-1.5 py-1 text-center font-bold min-w-[46px] ${
+                        isToday ? 'bg-indigo-600 text-white' : `bg-slate-100 ${color}`
+                      }`}
+                    >
+                      {w.day}
+                    </th>
+                  );
+                })}
+              </tr>
+              <tr>
+                {weekdays.map((w) => {
+                  const isToday = highlightDay === w.day;
+                  const color = w.dow === 0 ? 'text-red-600' : w.dow === 6 ? 'text-blue-600' : 'text-slate-600';
+                  return (
+                    <th
+                      key={`w-${w.day}`}
+                      className={`border border-slate-300 px-1.5 py-1 text-center font-semibold text-[11px] ${
+                        isToday ? 'bg-indigo-500 text-white' : `bg-slate-100 ${color}`
+                      }`}
+                    >
+                      {w.label}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {filteredStaff.map((staff) => {
+                const groupTheme = getGroupTheme(staff.group);
+                const isFav = staff.id === favoriteStaffId;
+                return (
+                  <tr key={staff.id} className="hover:brightness-95 transition-all">
+                    <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800`}>
+                      {staff.id}
+                    </td>
+                    <td
+                      onClick={() => onJumpToStaff(staff.id)}
+                      className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 py-2 text-left font-bold text-slate-900 cursor-pointer sticky-col-shadow`}
+                    >
+                      {isFav ? '★ ' : ''}
+                      {staff.name}
+                    </td>
+                    {weekdays.map((w) => {
+                      const parsed = parseShift(staff.shifts[w.day - 1]);
+                      const style = getShiftVisualStyle(parsed, staff.group);
+                      const isToday = highlightDay === w.day;
+                      const cellBg = parsed.isOff ? `${groupTheme.bgCell} text-slate-400` : style.cellClass;
+                      return (
+                        <td
+                          key={`${staff.id}-${w.day}`}
+                          onClick={() => onOpenDayDetail(staff, w.day)}
+                          className={`border border-slate-300 px-1 py-2 text-center cursor-pointer ${cellBg} ${
+                            isToday ? 'ring-2 ring-inset ring-indigo-600' : ''
+                          }`}
+                        >
+                          {parsed.isOff ? '' : parsed.label}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

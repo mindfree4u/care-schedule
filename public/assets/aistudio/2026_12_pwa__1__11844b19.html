@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="12월 근무표">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link id="pwaManifestLink" rel="manifest" href="data:application/manifest+json,%7B%7D">
+  <link id="appleTouchIconLink" rel="apple-touch-icon" sizes="192x192" href="">
+  <title>2026년 12월 근무표</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans KR & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  
+  <style>
+    body {
+      font-family: 'Noto Sans KR', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f3f4f6;
+      -webkit-tap-highlight-color: transparent;
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+      padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+    }
+
+    /* 설치된 standalone 앱 모드에서 상단 안전 여백 및 앱 느낌 강화 */
+    @media all and (display-mode: standalone) {
+      .app-header {
+        padding-top: calc(0.75rem + env(safe-area-inset-top));
+      }
+    }
+
+    /* 빗금(slash) 특수 셀 스타일 (15번 김경애 31일 교육 셀 등) */
+    .cell-slash {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        #fee2e2,
+        #fee2e2 4px,
+        #fca5a5 4px,
+        #fca5a5 8px
+      );
+      color: #991b1b;
+      font-weight: 700;
+      border: 1px solid #ef4444;
+    }
+
+    /* 커스텀 스크롤바 (전체 표 보기) */
+    .matrix-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .matrix-scroll::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    .matrix-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 3px;
+    }
+
+    /* Sticky 테이블 셀 그림자 효과 */
+    .sticky-col-shadow {
+      box-shadow: 2px 0 5px -2px rgba(0, 0, 0, 0.12);
+    }
+    .sticky-row-shadow {
+      box-shadow: 0 2px 5px -2px rgba(0, 0, 0, 0.12);
+    }
+
+    /* 부드러운 페이드 전환 */
+    .fade-in {
+      animation: fadeIn 0.2s ease-in-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="text-gray-800 antialiased pb-20">
+
+  <!-- 앱 전체 컨테이너 (모바일 중심 반응형) -->
+  <div class="max-w-3xl mx-auto min-h-screen bg-gray-50 shadow-sm flex flex-col">
+
+    <!-- 상단 고정 헤더 -->
+    <header class="app-header sticky top-0 z-30 bg-white border-b border-gray-200 px-4 pt-3 pb-2 shadow-sm">
+      <div class="flex items-center justify-between mb-2 gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm flex-shrink-0">
+            <i class="fa-regular fa-calendar-check text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-lg font-bold text-gray-900 leading-tight truncate">2026년 12월 근무표</h1>
+            <p id="headerSubtitle" class="text-xs text-gray-500 font-medium truncate">오늘: 2026년 12월 3일 (목)</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+          <!-- 앱 설치 버튼 -->
+          <button id="installAppBtn" type="button" onclick="handleInstallClick()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs active:scale-95 transition">
+            <i class="fa-solid fa-download text-[11px]"></i>
+            <span id="installBtnLabel">앱 설치</span>
+          </button>
+
+          <!-- 즐겨찾기 빠른 이동 버튼 -->
+          <button id="quickFavBtn" type="button" onclick="jumpToFavorite()" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold active:scale-95 transition">
+            <i class="fa-solid fa-star text-amber-500"></i>
+            <span id="quickFavName">내 근무표</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 상단 메인 탭 네비게이션 -->
+      <nav class="grid grid-cols-3 gap-1.5 bg-gray-100 p-1 rounded-xl">
+        <button onclick="switchTab('personal')" id="tab-personal" class="tab-btn py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-white text-indigo-600 shadow-sm">
+          <i class="fa-solid fa-user"></i>
+          <span>개인별 보기</span>
+        </button>
+        <button onclick="switchTab('daily')" id="tab-daily" class="tab-btn py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-gray-600 hover:text-gray-900">
+          <i class="fa-solid fa-calendar-day"></i>
+          <span>날짜별 보기</span>
+        </button>
+        <button onclick="switchTab('matrix')" id="tab-matrix" class="tab-btn py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-gray-600 hover:text-gray-900">
+          <i class="fa-solid fa-table-cells"></i>
+          <span>전체 표 보기</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- 모바일 홈 화면 설치 안내 배너 -->
+    <div id="installBanner" class="mx-3 sm:mx-4 mt-3 bg-indigo-50/90 border border-indigo-200 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs">
+      <div class="flex items-start gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 mt-0.5">
+          <i class="fa-solid fa-mobile-screen-button text-sm"></i>
+        </div>
+        <div class="min-w-0">
+          <p id="installBannerTitle" class="text-xs font-bold text-indigo-950">폰 홈 화면에 앱으로 설치하세요</p>
+          <p id="installBannerDesc" class="text-[11px] text-indigo-800/80 leading-snug mt-0.5">오프라인에서도 빠르게 열고 내 이름 고정 기능을 그대로 쓸 수 있습니다.</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1 flex-shrink-0">
+        <button type="button" onclick="handleInstallClick()" class="px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-bold active:scale-95 transition">
+          설치
+        </button>
+        <button type="button" onclick="dismissInstallBanner()" aria-label="설치 안내 닫기" class="w-7 h-7 rounded-lg text-indigo-400 hover:text-indigo-700 hover:bg-indigo-100/70 flex items-center justify-center transition">
+          <i class="fa-solid fa-xmark text-xs"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- 알림 토스트 메시지 (alert 대체) -->
+    <div id="toastMsg" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 hidden bg-gray-900/90 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg transition-opacity duration-300 flex items-center gap-2">
+      <i class="fa-solid fa-circle-check text-emerald-400"></i>
+      <span id="toastText">저장되었습니다.</span>
+    </div>
+
+    <!-- 메인 콘텐츠 영역 -->
+    <main class="flex-1 p-3 sm:p-4">
+
+      <!-- =========================================================
+           1. 개인별 근무 조회 뷰 (모바일 핵심 화면)
+           ========================================================= -->
+      <section id="view-personal" class="fade-in space-y-4">
+        
+        <!-- 직원 선택 및 검색 카드 -->
+        <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-gray-200/80 space-y-3">
+          <div class="flex items-center justify-between">
+            <label for="staffSearch" class="text-xs font-bold text-gray-500 uppercase tracking-wider">근무자 선택 (총 23명)</label>
+            <button id="favToggleBtn" onclick="toggleFavoriteStaff()" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition active:scale-95">
+              <i id="favStarIcon" class="fa-regular fa-star"></i>
+              <span id="favBtnText">내 이름으로 고정</span>
+            </button>
+          </div>
+
+          <!-- 검색 인풋 + 드롭다운 -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div class="relative">
+              <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+              <input type="text" id="staffSearch" oninput="filterStaffOptions()" placeholder="이름 또는 번호 검색 (예: 김정순, 15)" 
+                class="w-full pl-8 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition">
+              <button id="clearSearchBtn" onclick="clearStaffSearch()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1">
+                <i class="fa-solid fa-circle-xmark text-sm"></i>
+              </button>
+            </div>
+
+            <div class="relative">
+              <select id="staffSelect" onchange="onSelectStaff(this.value)" 
+                class="w-full appearance-none pl-3.5 pr-9 py-2.5 bg-indigo-50/60 border border-indigo-200 rounded-xl text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition">
+              </select>
+              <i class="fa-solid fa-chevron-down absolute right-3.5 top-1/2 -translate-y-1/2 text-indigo-600 text-xs pointer-events-none"></i>
+            </div>
+          </div>
+
+          <!-- 선택된 직원 프로필 및 조 배지 -->
+          <div id="selectedStaffBanner" class="flex items-center justify-between pt-2 border-t border-gray-100">
+            <div class="flex items-center gap-2.5">
+              <span id="staffIdBadge" class="w-8 h-8 rounded-full bg-gray-800 text-white text-xs font-bold flex items-center justify-center">1</span>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 id="staffNameTitle" class="text-base font-bold text-gray-900">김정순(3)</h2>
+                  <span id="staffGroupBadge" class="px-2 py-0.5 rounded-md text-xs font-bold bg-yellow-200 text-yellow-900">노랑조</span>
+                </div>
+                <p id="todayShiftNotice" class="text-xs text-gray-500 mt-0.5">12월 3일(목) 근무: <strong class="text-red-600">8-9 (강조)</strong></p>
+              </div>
+            </div>
+            
+            <!-- 이전/다음 직원 빠른 이동 버튼 -->
+            <div class="flex items-center gap-1">
+              <button onclick="navigateStaff(-1)" aria-label="이전 직원" class="w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center justify-center active:scale-95 transition">
+                <i class="fa-solid fa-chevron-left text-xs"></i>
+              </button>
+              <button onclick="navigateStaff(1)" aria-label="다음 직원" class="w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center justify-center active:scale-95 transition">
+                <i class="fa-solid fa-chevron-right text-xs"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 요약 통계 카드 그리드 -->
+        <div id="personalStatsGrid" class="grid grid-cols-4 gap-2">
+          <!-- JS로 동적 렌더링 -->
+        </div>
+
+        <!-- 범례 안내 바 -->
+        <div class="bg-white rounded-xl px-3 py-2 border border-gray-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-600">
+          <span class="font-bold text-gray-700">표시 범례 (숫자 = 담당 호수, 예: 9-12-14 → 9호·12호·14호):</span>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-600 inline-block"></span>붉은색 강조</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-blue-800 inline-block"></span>남색(주간)</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-slate-800 inline-block"></span>야간(야)</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-gray-100 border border-gray-300 inline-block"></span>휴무</span>
+          </div>
+        </div>
+
+        <!-- 달력 / 리스트 보기 전환 및 달력 카드 -->
+        <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-gray-200/80">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+              <i class="fa-regular fa-calendar text-indigo-600"></i>
+              <span>2026년 12월 개인 일정표</span>
+            </h3>
+            <div class="inline-flex rounded-lg bg-gray-100 p-0.5 text-xs">
+              <button onclick="setPersonalSubView('calendar')" id="subBtn-calendar" class="px-2.5 py-1 rounded-md font-bold bg-white text-indigo-600 shadow-sm transition">달력형</button>
+              <button onclick="setPersonalSubView('list')" id="subBtn-list" class="px-2.5 py-1 rounded-md font-semibold text-gray-600 transition">리스트형</button>
+            </div>
+          </div>
+
+          <!-- 달력 형태 컨테이너 -->
+          <div id="personalCalendarContainer">
+            <!-- 요일 헤더 (일~토 표준 달력 배열) -->
+            <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold mb-1.5 pb-1 border-b border-gray-100">
+              <div class="text-red-500">일</div>
+              <div class="text-gray-600">월</div>
+              <div class="text-gray-600">화</div>
+              <div class="text-gray-600">수</div>
+              <div class="text-gray-600">목</div>
+              <div class="text-gray-600">금</div>
+              <div class="text-blue-600">토</div>
+            </div>
+            <!-- 날짜 그리드 (12월 1일 = 화요일이므로 일, 월 2칸 빈칸 후 시작) -->
+            <div id="calendarGrid" class="grid grid-cols-7 gap-1 sm:gap-1.5">
+              <!-- JS로 동적 렌더링 -->
+            </div>
+          </div>
+
+          <!-- 리스트 형태 컨테이너 -->
+          <div id="personalListContainer" class="hidden divide-y divide-gray-100 max-h-[520px] overflow-y-auto">
+            <!-- JS로 동적 렌더링 -->
+          </div>
+        </div>
+
+      </section>
+
+
+      <!-- =========================================================
+           2. 날짜별 근무자 조회 뷰
+           ========================================================= -->
+      <section id="view-daily" class="hidden fade-in space-y-4">
+        
+        <!-- 날짜 선택 컨트롤 카드 -->
+        <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-gray-200/80 space-y-3">
+          <div class="flex items-center justify-between">
+            <button onclick="changeDailyDate(-1)" class="w-10 h-10 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 active:scale-95 transition">
+              <i class="fa-solid fa-chevron-left"></i>
+            </button>
+            
+            <div class="text-center">
+              <div class="flex items-center justify-center gap-2">
+                <select id="dailyDateSelect" onchange="onSelectDailyDate(Number(this.value))" 
+                  class="text-base sm:text-lg font-bold text-gray-900 bg-transparent border-b-2 border-indigo-500 pb-0.5 focus:outline-none cursor-pointer">
+                </select>
+              </div>
+              <p id="dailySummarySub" class="text-xs text-gray-500 mt-1">출근 15명 · 휴무 8명</p>
+            </div>
+
+            <button onclick="changeDailyDate(1)" class="w-10 h-10 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 active:scale-95 transition">
+              <i class="fa-solid fa-chevron-right"></i>
+            </button>
+          </div>
+
+          <!-- 가로 스크롤 날짜 퀵 스트립 -->
+          <div id="dateQuickStrip" class="flex gap-1.5 overflow-x-auto pb-1.5 pt-1 no-scrollbar">
+            <!-- JS로 1일~31일 칩 생성 -->
+          </div>
+
+          <!-- 근무자 이름 검색 필터 -->
+          <div class="relative">
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+            <input type="text" id="dailyStaffFilter" oninput="renderDailyView()" placeholder="해당 날짜 근무자 이름 검색..." 
+              class="w-full pl-8 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+          </div>
+        </div>
+
+        <!-- 날짜별 근무 그룹 카드 컨테이너 -->
+        <div id="dailyGroupsContainer" class="space-y-3">
+          <!-- JS로 주간 / 야간 / 시간대별 / 휴무자 카드 동적 생성 -->
+        </div>
+
+      </section>
+
+
+      <!-- =========================================================
+           3. 전체 근무표 매트릭스 뷰
+           ========================================================= -->
+      <section id="view-matrix" class="hidden fade-in space-y-3">
+        
+        <!-- 매트릭스 상단 안내 및 조 필터 -->
+        <div class="bg-white rounded-2xl p-3 shadow-sm border border-gray-200/80 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 overflow-x-auto">
+            <button onclick="setMatrixGroupFilter('ALL')" id="mFilter-ALL" class="m-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white transition">전체(23)</button>
+            <button onclick="setMatrixGroupFilter('노랑조')" id="mFilter-노랑조" class="m-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-yellow-100 text-yellow-900 border border-yellow-300 transition">노랑조</button>
+            <button onclick="setMatrixGroupFilter('연보라조')" id="mFilter-연보라조" class="m-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-100 text-indigo-900 border border-indigo-300 transition">연보라조</button>
+            <button onclick="setMatrixGroupFilter('회색조')" id="mFilter-회색조" class="m-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-200 text-gray-800 border border-gray-300 transition">회색조</button>
+          </div>
+          <span class="text-[11px] text-gray-500"><i class="fa-solid fa-hand-pointer mr-1"></i>이름 터치 시 개인표 이동</span>
+        </div>
+
+        <!-- 고정 행/열 스크롤 테이블 래퍼 -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-300 overflow-hidden">
+          <div class="matrix-scroll overflow-auto max-h-[72vh] relative">
+            <table id="fullScheduleTable" class="border-collapse text-xs whitespace-nowrap w-full">
+              <!-- JS로 thead 및 tbody 동적 생성 -->
+            </table>
+          </div>
+        </div>
+
+      </section>
+
+    </main>
+  </div>
+
+  <!-- =========================================================
+       폰 홈 화면 설치 안내 모달 (iOS Safari 및 브라우저 환경 가이드)
+       ========================================================= -->
+  <div id="installGuideModal" class="fixed inset-0 z-50 hidden bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl transform transition-all max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+        <div class="flex items-center gap-2.5">
+          <img id="modalAppIconPreview" src="" alt="12월 근무표 아이콘" class="w-10 h-10 rounded-xl border border-gray-200 shadow-2xs">
+          <div>
+            <h3 class="text-base font-bold text-gray-900">폰에 앱 설치하기</h3>
+            <p class="text-xs text-gray-500">2026년 12월 근무표 · 홈 화면 바로가기</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeInstallGuideModal()" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div id="installGuideBody" class="py-4 overflow-y-auto space-y-3 text-xs sm:text-sm text-gray-700">
+        <!-- JS로 환경별 맞춤 설치 안내 채움 -->
+      </div>
+
+      <div class="pt-2 border-t border-gray-100 flex justify-end">
+        <button type="button" onclick="closeInstallGuideModal()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition">
+          확인
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       날짜 상세 모달 팝업 (달력/리스트/전체표 셀 터치 시)
+       ========================================================= -->
+  <div id="dayDetailModal" class="fixed inset-0 z-50 hidden bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl transform transition-all max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+        <div>
+          <h3 id="modalTitle" class="text-base font-bold text-gray-900">2026년 12월 1일 (화)</h3>
+          <p id="modalSubtitle" class="text-xs text-gray-500 mt-0.5">1번 김정순(3) · 노랑조</p>
+        </div>
+        <button type="button" onclick="closeDayModal()" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div id="modalBody" class="py-4 overflow-y-auto space-y-3 text-xs sm:text-sm text-gray-700">
+      </div>
+
+      <div class="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+        <button type="button" id="modalGoDailyBtn" class="flex-1 py-2.5 px-3 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100 transition flex items-center justify-center gap-1.5">
+          <i class="fa-solid fa-calendar-day"></i>
+          <span>이 날짜 전체 인원 보기</span>
+        </button>
+        <button type="button" onclick="closeDayModal()" class="py-2.5 px-4 rounded-xl bg-gray-900 text-white text-xs font-bold hover:bg-gray-800 transition">
+          닫기
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * 1. 원본 근무표 데이터 정의 (2026년 12월 1일 화요일 ~ 31일 목요일)
+     * ============================================================================
+     */
+    const DAYS_IN_MONTH = 31;
+    // 2026년 12월 1일은 화요일 (0:일, 1:월, 2:화, 3:수, 4:목, 5:금, 6:토)
+    const START_DAY_OF_WEEK = 2; 
+    const WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+
+    // 각 날짜별 요일 배열 생성 (index 1 ~ 31 사용)
+    const DAY_WEEKDAYS = [null];
+    for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+      const dow = (START_DAY_OF_WEEK + (d - 1)) % 7;
+      DAY_WEEKDAYS.push({ day: d, dow: dow, label: WEEKDAY_NAMES[dow] });
+    }
+
+    // 전체 23명 직원 근무 데이터 (원본 표와 100% 일치)
+    const STAFF_DATA = [
+      {
+        id: 1, name: "김정순(3)", group: "노랑조",
+        shifts: ["", "8", "8-9|red", "야", "", "주|blue", "8", "8-9", "야", "", "", "8-9", "10-11", "8-9", "", "5-7", "1-2", "8|red", "야", "", "", "8-9", "8-9", "야", "", "8-9|red", "8", "10-11", "야", "", ""]
+      },
+      {
+        id: 2, name: "유승희(2)", group: "노랑조",
+        shifts: ["", "5-7", "5-7", "야", "", "", "5-7", "5-7", "야", "", "5-7", "5-7|red", "5-7", "야", "", "", "5-7", "5-7", "야", "", "3-4", "5-7", "주|blue", "야", "", "", "5-7|red", "5-7", "야", "", "5-7"]
+      },
+      {
+        id: 3, name: "권완순(1)", group: "노랑조",
+        shifts: ["", "3-4", "3-4", "주|blue", "", "3-4", "3-4", "3-4", "야", "", "", "3-4", "3-4|red", "야", "", "3-4", "3-4", "야", "야", "", "", "3-4", "3-4", "야", "", "3-4", "3-4", "야", "야", "", ""]
+      },
+      {
+        id: 4, name: "이복남(1)", group: "연보라조",
+        shifts: ["", "10-11", "10-11", "야", "야", "", "", "주|blue", "주|blue", "야", "", "10-11", "10-11", "10-11", "야", "", "", "10-11", "10-11", "야", "", "", "10-11", "10-11", "야", "", "10-11", "10-11", "10-11", "야", ""]
+      },
+      {
+        id: 5, name: "신금숙(2)", group: "연보라조",
+        shifts: ["", "1-2", "1-2", "10-11|red", "야", "", "", "1-2", "5-7", "야", "", "1-2", "주|blue", "5-7", "야", "", "", "1-2", "5-7", "야", "", "3-4", "5-7|red", "5-7", "야", "", "", "1-2", "3-4", "야", ""]
+      },
+      {
+        id: 6, name: "정화순(2)", group: "연보라조",
+        shifts: ["", "10-11", "5-7", "10-11", "야", "", "", "3-4|red", "", "야", "", "3-4", "10-11", "12-14", "야", "", "", "10-11", "12-14|red", "야", "", "5-7", "12-14", "3-4", "야", "", "3-4", "3-4", "12-14", "야", ""]
+      },
+      {
+        id: 7, name: "이영자(1)", group: "노랑조",
+        shifts: ["야", "", "", "3-4", "3-4", "야", "", "", "3-4|red", "3-4", "야", "", "3-4", "3-4", "3-4", "야", "", "", "3-4", "주|blue", "야", "", "3-4", "3-4", "3-4", "야", "", "", "3-4", "3-4", "야"]
+      },
+      {
+        id: 8, name: "하은희(1)", group: "노랑조",
+        shifts: ["야", "", "주|blue", "1-2", "1-2", "야", "", "", "1-2", "1-2|red", "야", "", "", "1-2", "1-2", "야", "", "", "1-2", "1-2", "야", "", "1-2", "1-2", "주|blue", "야", "", "", "1-2", "1-2", "야"]
+      },
+      {
+        id: 9, name: "진미숙(0)", group: "노랑조",
+        shifts: ["8", "", "", "8", "8-9", "", "", "10-11", "8", "", "8", "10-11", "8", "", "8-9", "8-9", "8", "주|blue", "8-9", "8-9", "", "주|blue", "8-9", "10-11", "", "8-9", "5-7", "8", "", "8-9", "8"]
+      },
+      {
+        id: 10, name: "박영순(1)", group: "연보라조",
+        shifts: ["5-7", "주|blue", "", "5-7", "5-7", "8-9", "야", "", "", "5-7", "야", "야", "", "", "5-7", "야", "야", "", "", "5-7", "5-7|red", "야", "", "5-7", "5-7", "5-7", "야", "", "", "5-7", "5-7"]
+      },
+      {
+        id: 11, name: "옥귀남(2)", group: "연보라조",
+        shifts: ["10-11", "야", "", "", "10-11", "10-11", "야", "", "", "10-11", "10-11", "야", "", "", "10-11", "10-11", "야", "", "주|blue", "10-11", "10-11", "야", "", "", "10-11|red", "10-11", "야", "", "5-7", "10-11", "주|blue"]
+      },
+      {
+        id: 12, name: "박지은(1)", group: "연보라조",
+        shifts: ["야", "야", "", "5-7", "12-14|red", "12-14", "야", "", "", "주|blue", "5-7", "야", "", "", "12-14", "12-14", "야", "", "", "12-14", "8", "야", "", "8", "8", "주", "야", "", "", "8-9", "3-4"]
+      },
+      {
+        id: 13, name: "김인자(2)", group: "노랑조",
+        shifts: ["1-2|red", "야", "야", "", "", "1-2", "1-2", "야", "", "8-9", "1-2|red", "5-7", "야", "", "", "1-2", "1-2", "야", "", "", "1-2", "1-2", "야", "", "1-2", "1-2", "1-2", "주|blue", "", "", "1-2"]
+      },
+      {
+        id: 14, name: "김정연(2)", group: "노랑조",
+        shifts: ["10-11", "3-4", "야", "", "주|blue", "12-14|red", "10-11", "야", "", "", "3-4", "12-14", "야", "", "", "10-11|red", "10-11", "야", "", "", "10-11", "12-14", "야", "", "", "12-14", "10-11", "야", "", "주|blue", "10-11"]
+      },
+      {
+        id: 15, name: "김경애(3)", group: "노랑조",
+        shifts: ["3-4", "1-2", "야", "", "교육", "", "3-4", "야", "", "12-14", "10-11", "8-9", "야", "", "", "5-7", "3-4|red", "", "", "3-4|red", "3-4", "1-2", "야", "", "", "3-4", "1-2", "야", "", "5-7", "교육|slash"]
+      },
+      {
+        id: 16, name: "손영수(0)", group: "연보라조",
+        shifts: ["야", "", "야", "", "야", "야", "", "야", "", "", "야", "야", "", "야", "야", "", "", "주|blue", "야", "", "야", "야", "", "주|blue", "야", "야", "", "야", "", "야", "야"]
+      },
+      {
+        id: 17, name: "서지영(6)", group: "연보라조",
+        shifts: ["", "야|red", "", "야", "", "야|red", "야", "", "야|red", "야", "", "주|blue", "야", "야", "", "야|red", "야", "", "야", "야", "", "야|red", "야", "", "야", "야", "", "", "야|red", "", "야"]
+      },
+      {
+        id: 18, name: "형규순(0)", group: "회색조",
+        shifts: ["주", "주", "", "주", "", "주", "주", "", "주", "주", "", "주", "주", "", "", "", "", "주", "주|blue", "주", "주", "주", "", "", "주", "주", "", "주", "주", "주", "주"]
+      },
+      {
+        id: 19, name: "조준의(0)", group: "회색조",
+        shifts: ["주", "", "주", "", "주", "주", "", "주", "", "주", "주", "주", "주", "", "", "", "", "", "주", "주", "주", "", "", "", "", "", "", "", "주", "주", "주"]
+      },
+      {
+        id: 20, name: "김연정(0)", group: "회색조",
+        shifts: ["3-4", "", "12-14", "1-2", "", "주|blue", "10-11", "12-14", "10-11", "", "3-4", "", "1-2", "10-11", "3-4", "", "5-7", "3-4", "3-4", "", "5-7", "10-11", "5-7", "", "10-11", "5-7", "", "", "8-9", "12-14", "10-11"]
+      },
+      {
+        id: 21, name: "홍예주(0)", group: "회색조",
+        shifts: ["1-2", "5-7", "", "3-4", "8-9", "5-7", "", "10-11", "10-11", "3-4", "", "", "1-2", "5-7", "8-9", "", "10-11", "5-7", "8-9", "", "1-2", "8-9", "12-14", "", "3-4", "12-14", "", "", "8-9", "12-14", "1-2"]
+      },
+      {
+        id: 22, name: "정훈기(0)", group: "회색조",
+        shifts: ["9-12-14", "9-12-14", "9-12-14", "9-12-14", "", "", "9-12-14", "", "9-12-14", "12-14", "9-12-14", "", "9-12-14", "12-14", "12-14", "", "9-12-14", "9-12-14", "12-14", "", "9-12-14", "12-14", "", "9-12-14", "9-12-14", "", "9-12-14", "9-12-14", "", "12-14", "9-12-14"]
+      },
+      {
+        id: 23, name: "정상현(0)", group: "회색조",
+        shifts: ["9-12-14", "9-12-14", "", "9-12-14", "9-12-14", "", "9-12-14", "12-14", "9-12-14", "", "9-12-14", "12-14", "9-12-14", "", "", "12-14", "9-12-14", "9-12-14", "", "12-14", "12-14", "", "12-14", "9-12-14", "9-12-14", "", "9-12-14", "12-14", "12-14", "", "9-12-14"]
+      }
+    ];
+
+    /**
+     * ============================================================================
+     * 2. 앱 상태 관리 및 유틸리티 함수
+     * ============================================================================
+     */
+    const STORAGE_FAV_KEY = 'schedule_2026_12_fav_staff_id';
+    const STORAGE_BANNER_DISMISSED_KEY = 'schedule_2026_12_install_banner_dismissed';
+
+    // PWA 설치 프롬프트 상태
+    let deferredInstallPrompt = null;
+    let generatedIcons = { icon192: '', icon512: '' };
+
+    function isStandaloneMode() {
+      return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+
+    function isIosSafari() {
+      const ua = window.navigator.userAgent || '';
+      const isAppleDevice = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isWebkit = /WebKit/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+      return isAppleDevice && isWebkit;
+    }
+
+    function isFileProtocol() {
+      return window.location.protocol === 'file:';
+    }
+
+    /**
+     * 캔버스를 이용해 깔끔한 홈 화면용 PNG Data URL 아이콘 생성 (192x192, 512x512)
+     */
+    function generateAppIconDataUrl(size) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return '';
+
+        const pad = size * 0.08;
+        const radius = size * 0.22;
+
+        // 배경 그라데이션
+        const grad = ctx.createLinearGradient(0, 0, size, size);
+        grad.addColorStop(0, '#4f46e5');
+        grad.addColorStop(1, '#312e81');
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(pad, pad, size - pad * 2, size - pad * 2, radius);
+        ctx.fill();
+
+        // 상단 캘린더 바 포인트
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.beginPath();
+        ctx.roundRect(pad, pad, size - pad * 2, size * 0.24, [radius, radius, 0, 0]);
+        ctx.fill();
+
+        // 12월 텍스트
+        ctx.fillStyle = '#e0e7ff';
+        ctx.font = `700 ${Math.round(size * 0.12)}px "Noto Sans KR", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('DEC', size / 2, pad + size * 0.12);
+
+        // 메인 숫자 '12'
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${Math.round(size * 0.34)}px "Noto Sans KR", sans-serif`;
+        ctx.fillText('12', size / 2, size * 0.56);
+
+        // 하단 근무표 라벨
+        ctx.fillStyle = '#c7d2fe';
+        ctx.font = `700 ${Math.round(size * 0.11)}px "Noto Sans KR", sans-serif`;
+        ctx.fillText('근무표', size / 2, size * 0.81);
+
+        return canvas.toDataURL('image/png');
+      } catch (err) {
+        console.warn('앱 아이콘 생성 실패:', err);
+        return '';
+      }
+    }
+
+    /**
+     * Web App Manifest 동적 생성 및 연결
+     */
+    function setupWebAppManifest() {
+      generatedIcons.icon192 = generateAppIconDataUrl(192);
+      generatedIcons.icon512 = generateAppIconDataUrl(512);
+
+      if (generatedIcons.icon192) {
+        const appleIconLink = document.getElementById('appleTouchIconLink');
+        if (appleIconLink) appleIconLink.href = generatedIcons.icon192;
+
+        const modalPreview = document.getElementById('modalAppIconPreview');
+        if (modalPreview) modalPreview.src = generatedIcons.icon192;
+      }
+
+      const icons = [];
+      if (generatedIcons.icon192) {
+        icons.push({ src: generatedIcons.icon192, sizes: '192x192', type: 'image/png', purpose: 'any' });
+        icons.push({ src: generatedIcons.icon192, sizes: '192x192', type: 'image/png', purpose: 'maskable' });
+      }
+      if (generatedIcons.icon512) {
+        icons.push({ src: generatedIcons.icon512, sizes: '512x512', type: 'image/png', purpose: 'any' });
+        icons.push({ src: generatedIcons.icon512, sizes: '512x512', type: 'image/png', purpose: 'maskable' });
+      }
+
+      const manifestObj = {
+        name: '2026년 12월 근무표',
+        short_name: '12월 근무표',
+        description: '2026년 12월 개인별·날짜별·전체 근무표 모바일 앱',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        orientation: 'portrait-primary',
+        background_color: '#f9fafb',
+        theme_color: '#4f46e5',
+        icons: icons
+      };
+
+      try {
+        const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+        const manifestUrl = URL.createObjectURL(manifestBlob);
+        const linkEl = document.getElementById('pwaManifestLink');
+        if (linkEl) linkEl.href = manifestUrl;
+      } catch (err) {
+        console.warn('Manifest Blob 생성 실패:', err);
+      }
+    }
+
+    /**
+     * 오프라인 앱 셸 지원을 위한 Service Worker 등록 (http/https 환경에서만 동작)
+     */
+    function registerPwaServiceWorker() {
+      if (!('serviceWorker' in navigator) || isFileProtocol()) {
+        return;
+      }
+
+      const swCode = `
+        const CACHE_NAME = 'schedule-2026-12-pwa-v1';
+        self.addEventListener('install', (event) => {
+          self.skipWaiting();
+          event.waitUntil(
+            caches.open(CACHE_NAME).then((cache) => {
+              return cache.addAll(['./']).catch(() => {});
+            })
+          );
+        });
+
+        self.addEventListener('activate', (event) => {
+          event.waitUntil(
+            caches.keys().then((keys) => Promise.all(
+              keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+            )).then(() => self.clients.claim())
+          );
+        });
+
+        self.addEventListener('fetch', (event) => {
+          if (event.request.method !== 'GET') return;
+          event.respondWith(
+            caches.match(event.request).then((cached) => {
+              const fetchPromise = fetch(event.request).then((networkResponse) => {
+                if (networkResponse && networkResponse.status === 200) {
+                  const cloned = networkResponse.clone();
+                  caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cloned)).catch(() => {});
+                }
+                return networkResponse;
+              }).catch(() => cached);
+
+              return cached || fetchPromise;
+            })
+          );
+        });
+      `;
+
+      try {
+        const swBlob = new Blob([swCode], { type: 'application/javascript' });
+        const swUrl = URL.createObjectURL(swBlob);
+        navigator.serviceWorker.register(swUrl, { scope: './' }).catch((err) => {
+          console.warn('Service Worker 등록 실패:', err);
+        });
+      } catch (err) {
+        console.warn('Service Worker Blob 생성 실패:', err);
+      }
+    }
+
+    /**
+     * 설치 버튼 및 배너 상태 동기화
+     */
+    function updateInstallUiState() {
+      const btn = document.getElementById('installAppBtn');
+      const btnLabel = document.getElementById('installBtnLabel');
+      const banner = document.getElementById('installBanner');
+      const bannerTitle = document.getElementById('installBannerTitle');
+      const bannerDesc = document.getElementById('installBannerDesc');
+
+      if (!btn || !banner) return;
+
+      if (isStandaloneMode()) {
+        btn.classList.add('hidden');
+        banner.classList.add('hidden');
+        return;
+      }
+
+      btn.classList.remove('hidden');
+
+      let dismissed = false;
+      try {
+        dismissed = localStorage.getItem(STORAGE_BANNER_DISMISSED_KEY) === '1';
+      } catch (e) {}
+
+      if (deferredInstallPrompt) {
+        btnLabel.textContent = '앱 설치';
+        bannerTitle.textContent = '홈 화면에 앱 바로 설치 가능';
+        bannerDesc.textContent = '설치 버튼을 누르면 폰 앱 목록에 추가됩니다.';
+      } else if (isIosSafari()) {
+        btnLabel.textContent = '홈 추가';
+        bannerTitle.textContent = 'iPhone/iPad 홈 화면에 추가하기';
+        bannerDesc.textContent = 'Safari 공유 버튼(↑) 또는 설치 버튼을 눌러 추가하세요.';
+      } else if (isFileProtocol()) {
+        btnLabel.textContent = '설치 안내';
+        bannerTitle.textContent = '모바일 브라우저로 열면 앱 설치 가능';
+        bannerDesc.textContent = '현재 로컬 파일(file://)로 열려 있습니다. 웹 주소로 열면 바로 설치됩니다.';
+      } else {
+        btnLabel.textContent = '앱 설치';
+        bannerTitle.textContent = '폰 홈 화면에 앱으로 설치하세요';
+        bannerDesc.textContent = '브라우저 메뉴 또는 설치 버튼을 눌러 홈 화면에 추가할 수 있습니다.';
+      }
+
+      if (dismissed && !deferredInstallPrompt) {
+        banner.classList.add('hidden');
+      } else {
+        banner.classList.remove('hidden');
+      }
+    }
+
+    function dismissInstallBanner() {
+      const banner = document.getElementById('installBanner');
+      if (banner) banner.classList.add('hidden');
+      try {
+        localStorage.setItem(STORAGE_BANNER_DISMISSED_KEY, '1');
+      } catch (e) {}
+    }
+
+    /**
+     * '앱 설치' 버튼 클릭 처리 (Android Chrome 네이티브 프롬프트 또는 안내 모달)
+     */
+    async function handleInstallClick() {
+      if (isStandaloneMode()) {
+        showToast('이미 앱으로 설치되어 실행 중입니다.');
+        return;
+      }
+
+      if (deferredInstallPrompt) {
+        try {
+          deferredInstallPrompt.prompt();
+          const choiceResult = await deferredInstallPrompt.userChoice;
+          deferredInstallPrompt = null;
+          if (choiceResult && choiceResult.outcome === 'accepted') {
+            showToast('12월 근무표 앱이 홈 화면에 추가되었습니다.');
+            document.getElementById('installBanner')?.classList.add('hidden');
+          } else {
+            showToast('설치가 취소되었습니다.');
+          }
+        } catch (err) {
+          openInstallGuideModal();
+        }
+        updateInstallUiState();
+        return;
+      }
+
+      openInstallGuideModal();
+    }
+
+    function openInstallGuideModal() {
+      const body = document.getElementById('installGuideBody');
+      if (!body) return;
+
+      if (isIosSafari()) {
+        body.innerHTML = `
+          <div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-2">
+            <p class="font-bold text-indigo-950">iPhone / iPad Safari 설치 방법</p>
+            <ol class="list-decimal list-inside space-y-1.5 text-indigo-900">
+              <li>Safari 하단(또는 상단)의 <strong>공유 버튼 <i class="fa-solid fa-arrow-up-from-bracket mx-0.5"></i></strong>을 탭하세요.</li>
+              <li>메뉴를 내려 <strong>'홈 화면에 추가'</strong>를 선택하세요.</li>
+              <li>오른쪽 위 <strong>'추가'</strong>를 누르면 폰 홈 화면에 앱 아이콘이 생성됩니다.</li>
+            </ol>
+          </div>
+          <p class="text-[11px] text-gray-500">고정해 둔 '내 이름'과 설정은 설치된 앱에서도 동일하게 유지됩니다.</p>
+        `;
+      } else if (isFileProtocol()) {
+        body.innerHTML = `
+          <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+            <p class="font-bold text-amber-950">현재 로컬 파일(file://)로 열려 있습니다</p>
+            <p class="text-amber-900 leading-relaxed">
+              스마트폰 브라우저에서 <strong>http:// 또는 https://</strong> 웹 주소로 접속하면 Android/iOS 홈 화면 앱 설치가 원활하게 동작합니다.
+            </p>
+          </div>
+          <div class="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
+            <p class="font-bold text-gray-800">브라우저 메뉴로 바로 추가하기</p>
+            <p class="text-gray-600">Chrome/Samsung 인터넷 우측 상단 <strong>메뉴(⋮)</strong> → <strong>'홈 화면에 추가'</strong> 또는 <strong>'앱 설치'</strong>를 선택하세요.</p>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-2">
+            <p class="font-bold text-indigo-950">Android / 모바일 브라우저 설치 방법</p>
+            <ol class="list-decimal list-inside space-y-1.5 text-indigo-900">
+              <li>브라우저 오른쪽 위 <strong>메뉴(⋮)</strong>를 탭하세요.</li>
+              <li><strong>'앱 설치'</strong> 또는 <strong>'홈 화면에 추가'</strong>를 선택하세요.</li>
+              <li>안내에 따라 <strong>설치/추가</strong>를 누르면 홈 화면에 아이콘이 생성됩니다.</li>
+            </ol>
+          </div>
+          <p class="text-[11px] text-gray-500">설치 후에는 주소창 없이 전체 화면 앱처럼 빠르게 실행됩니다.</p>
+        `;
+      }
+
+      document.getElementById('installGuideModal').classList.remove('hidden');
+    }
+
+    function closeInstallGuideModal() {
+      document.getElementById('installGuideModal').classList.add('hidden');
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallUiState();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      updateInstallUiState();
+      showToast('2026년 12월 근무표가 폰에 설치되었습니다!');
+    });
+
+    // 현재 컨텍스트 날짜 (2026년 12월 3일, 만약 2026년 12월 중 실제 접속 시 해당 일자 반영)
+    function getInitialDecemberDay() {
+      const now = new Date();
+      if (now.getFullYear() === 2026 && now.getMonth() === 11) {
+        return now.getDate();
+      }
+      return 3; // 기본값: 2026년 12월 3일 (목)
+    }
+
+    const TODAY_DAY = getInitialDecemberDay();
+
+    let state = {
+      activeTab: 'personal',        // 'personal' | 'daily' | 'matrix'
+      selectedStaffId: 23,          // 즐겨찾기 미설정 시 23번 정상현(0) 기본 선택
+      favoriteStaffId: null,        // 즐겨찾기 고정 직원 ID
+      personalSubView: 'calendar',  // 'calendar' | 'list'
+      selectedDailyDate: TODAY_DAY, // 날짜별 보기에서 선택된 날짜 (1~31)
+      matrixGroupFilter: 'ALL'      // 전체 표 보기 조 필터
+    };
+
+    /**
+     * 근무 문자열 파싱 ("8-9|red" -> { label: "8-9", highlight: "red", isOff: false })
+     */
+    function parseShift(raw) {
+      if (!raw || raw.trim() === "") {
+        return { label: "휴무", shortLabel: "-", highlight: null, isOff: true };
+      }
+      const parts = raw.split('|');
+      const label = parts[0].trim();
+      const highlight = parts[1] ? parts[1].trim() : null;
+      return {
+        label: label,
+        shortLabel: label,
+        highlight: highlight,
+        isOff: false
+      };
+    }
+
+    /**
+     * 숫자 호수 코드를 '호' 표기로 변환 (예: "9-12-14" -> "9호 · 12호 · 14호 담당")
+     */
+    function formatUnitDescription(label) {
+      if (/^\d+(-\d+)*$/.test(label)) {
+        const units = label.split('-').map(num => `${num}호`).join(' · ');
+        return `${units} 담당`;
+      }
+      return `${label} 근무`;
+    }
+
+    /**
+     * 조별 배경/테두리 스타일 클래스 반환
+     */
+    function getGroupTheme(group) {
+      switch (group) {
+        case '노랑조':
+          return {
+            bgCell: 'bg-[#f4e842]/45',
+            bgHeader: 'bg-[#f4e842]',
+            badge: 'bg-yellow-200 text-yellow-900 border border-yellow-300',
+            dot: 'bg-yellow-400'
+          };
+        case '연보라조':
+          return {
+            bgCell: 'bg-[#b8c0d8]/45',
+            bgHeader: 'bg-[#b8c0d8]',
+            badge: 'bg-indigo-100 text-indigo-900 border border-indigo-300',
+            dot: 'bg-indigo-400'
+          };
+        case '회색조':
+        default:
+          return {
+            bgCell: 'bg-gray-200/60',
+            bgHeader: 'bg-gray-200',
+            badge: 'bg-gray-200 text-gray-800 border border-gray-300',
+            dot: 'bg-gray-500'
+          };
+      }
+    }
+
+    /**
+     * 근무 뱃지 및 셀 스타일 반환 (원본 색상 철저 반영)
+     */
+    function getShiftVisualStyle(parsed, group) {
+      if (parsed.isOff) {
+        return {
+          cellClass: 'bg-gray-50/70 text-gray-400',
+          badgeClass: 'bg-gray-100 text-gray-400 border border-gray-200/80',
+          desc: '휴무일'
+        };
+      }
+
+      const baseUnitDesc = formatUnitDescription(parsed.label);
+
+      if (parsed.highlight === 'red') {
+        const redDesc = parsed.label === '야' ? '야간 근무 (붉은색 강조)'
+          : (parsed.label === '주' ? '주간 근무 (붉은색 강조)' : `${baseUnitDesc} (붉은색 강조)`);
+        return {
+          cellClass: 'bg-[#b92b27] text-white font-bold shadow-inner',
+          badgeClass: 'bg-[#b92b27] text-white font-bold shadow-sm',
+          desc: redDesc
+        };
+      }
+
+      if (parsed.highlight === 'blue') {
+        return {
+          cellClass: 'bg-[#1a4388] text-white font-bold shadow-inner',
+          badgeClass: 'bg-[#1a4388] text-white font-bold shadow-sm',
+          desc: '남색 강조 주간 근무'
+        };
+      }
+
+      if (parsed.highlight === 'slash') {
+        return {
+          cellClass: 'cell-slash',
+          badgeClass: 'cell-slash',
+          desc: '교육 (빗금 강조)'
+        };
+      }
+
+      if (parsed.label === '야') {
+        return {
+          cellClass: 'bg-slate-800 text-amber-300 font-bold',
+          badgeClass: 'bg-slate-800 text-amber-300 font-bold',
+          desc: '야간 근무'
+        };
+      }
+
+      if (parsed.label === '주') {
+        return {
+          cellClass: 'bg-sky-100 text-sky-900 font-bold border border-sky-200',
+          badgeClass: 'bg-sky-100 text-sky-900 font-bold border border-sky-300',
+          desc: '주간 근무'
+        };
+      }
+
+      if (parsed.label === '교육') {
+        return {
+          cellClass: 'bg-emerald-100 text-emerald-900 font-bold border border-emerald-300',
+          badgeClass: 'bg-emerald-100 text-emerald-900 font-bold border border-emerald-300',
+          desc: '교육 일정'
+        };
+      }
+
+      // 일반 담당 호수 숫자 근무 (1-2, 3-4, 5-7, 8, 8-9, 10-11, 12-14, 9-12-14 등)
+      const groupTheme = getGroupTheme(group);
+      return {
+        cellClass: `${groupTheme.bgCell} text-gray-900 font-bold`,
+        badgeClass: 'bg-white text-gray-900 font-bold border border-gray-300 shadow-2xs',
+        desc: baseUnitDesc
+      };
+    }
+
+    /**
+     * 토스트 메시지 표시 (alert 금지 준수)
+     */
+    let toastTimer = null;
+    function showToast(message) {
+      const toast = document.getElementById('toastMsg');
+      const text = document.getElementById('toastText');
+      text.textContent = message;
+      toast.classList.remove('hidden');
+      
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 2400);
+    }
+
+    /**
+     * ============================================================================
+     * 3. 초기화 및 로컬 스토리지 즐겨찾기 연동
+     * ============================================================================
+     */
+    function initApp() {
+      // 오늘 날짜 헤더 표시
+      const todayInfo = DAY_WEEKDAYS[TODAY_DAY];
+      document.getElementById('headerSubtitle').textContent = 
+        `오늘: 2026년 12월 ${TODAY_DAY}일 (${todayInfo.label})`;
+
+      // 로컬 스토리지에서 고정된 내 이름 불러오기
+      try {
+        const savedFav = localStorage.getItem(STORAGE_FAV_KEY);
+        if (savedFav) {
+          const parsedId = Number(savedFav);
+          if (STAFF_DATA.some(s => s.id === parsedId)) {
+            state.favoriteStaffId = parsedId;
+            state.selectedStaffId = parsedId;
+          }
+        }
+      } catch (e) {
+        console.warn('localStorage 접근 제한됨:', e);
+      }
+
+      populateStaffDropdown(STAFF_DATA);
+      populateDailyDateSelect();
+      updateQuickFavoriteButton();
+      setupWebAppManifest();
+      registerPwaServiceWorker();
+      updateInstallUiState();
+      renderPersonalView();
+      renderDailyView();
+      renderMatrixView();
+
+      document.getElementById('installGuideModal')?.addEventListener('click', function(e) {
+        if (e.target === this) {
+          closeInstallGuideModal();
+        }
+      });
+    }
+
+    /**
+     * 상단 탭 전환
+     */
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+
+      // 탭 버튼 활성화 스타일 갱신
+      ['personal', 'daily', 'matrix'].forEach(t => {
+        const btn = document.getElementById(`tab-${t}`);
+        const view = document.getElementById(`view-${t}`);
+        if (t === tabName) {
+          btn.className = 'tab-btn py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-white text-indigo-600 shadow-sm';
+          view.classList.remove('hidden');
+        } else {
+          btn.className = 'tab-btn py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-gray-600 hover:text-gray-900';
+          view.classList.add('hidden');
+        }
+      });
+
+      if (tabName === 'daily') renderDailyView();
+      if (tabName === 'matrix') renderMatrixView();
+    }
+
+    /**
+     * ============================================================================
+     * 4. 개인별 근무 조회 로직
+     * ============================================================================
+     */
+    function populateStaffDropdown(list) {
+      const select = document.getElementById('staffSelect');
+      select.innerHTML = '';
+
+      if (list.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '검색 결과 없음';
+        select.appendChild(opt);
+        return;
+      }
+
+      list.forEach(staff => {
+        const opt = document.createElement('option');
+        opt.value = staff.id;
+        const favMark = (staff.id === state.favoriteStaffId) ? '★ ' : '';
+        opt.textContent = `${favMark}${staff.id}. ${staff.name} [${staff.group}]`;
+        if (staff.id === state.selectedStaffId) {
+          opt.selected = true;
+        }
+        select.appendChild(opt);
+      });
+    }
+
+    function filterStaffOptions() {
+      const query = document.getElementById('staffSearch').value.trim().toLowerCase();
+      const clearBtn = document.getElementById('clearSearchBtn');
+      
+      if (query) {
+        clearBtn.classList.remove('hidden');
+      } else {
+        clearBtn.classList.add('hidden');
+      }
+
+      const filtered = STAFF_DATA.filter(s => 
+        s.name.toLowerCase().includes(query) || 
+        String(s.id) === query ||
+        s.group.includes(query)
+      );
+
+      populateStaffDropdown(filtered);
+
+      if (filtered.length > 0 && !filtered.some(s => s.id === state.selectedStaffId)) {
+        state.selectedStaffId = filtered[0].id;
+        renderPersonalView();
+      }
+    }
+
+    function clearStaffSearch() {
+      document.getElementById('staffSearch').value = '';
+      document.getElementById('clearSearchBtn').classList.add('hidden');
+      populateStaffDropdown(STAFF_DATA);
+    }
+
+    function onSelectStaff(staffIdStr) {
+      const id = Number(staffIdStr);
+      if (!id) return;
+      state.selectedStaffId = id;
+      renderPersonalView();
+    }
+
+    function navigateStaff(delta) {
+      const currentIndex = STAFF_DATA.findIndex(s => s.id === state.selectedStaffId);
+      let nextIndex = currentIndex + delta;
+      if (nextIndex < 0) nextIndex = STAFF_DATA.length - 1;
+      if (nextIndex >= STAFF_DATA.length) nextIndex = 0;
+
+      state.selectedStaffId = STAFF_DATA[nextIndex].id;
+      clearStaffSearch();
+      document.getElementById('staffSelect').value = state.selectedStaffId;
+      renderPersonalView();
+    }
+
+    /**
+     * 내 이름(즐겨찾기) 토글 및 저장
+     */
+    function toggleFavoriteStaff() {
+      if (state.favoriteStaffId === state.selectedStaffId) {
+        state.favoriteStaffId = null;
+        try { localStorage.removeItem(STORAGE_FAV_KEY); } catch (e) {}
+        showToast('내 이름 고정이 해제되었습니다.');
+      } else {
+        state.favoriteStaffId = state.selectedStaffId;
+        try { localStorage.setItem(STORAGE_FAV_KEY, String(state.selectedStaffId)); } catch (e) {}
+        const staff = STAFF_DATA.find(s => s.id === state.selectedStaffId);
+        showToast(`'${staff.name}'님이 내 근무표로 고정되었습니다.`);
+      }
+      populateStaffDropdown(STAFF_DATA);
+      updateQuickFavoriteButton();
+      updateFavoriteToggleUI();
+    }
+
+    function updateQuickFavoriteButton() {
+      const btn = document.getElementById('quickFavBtn');
+      const nameSpan = document.getElementById('quickFavName');
+      if (state.favoriteStaffId) {
+        const staff = STAFF_DATA.find(s => s.id === state.favoriteStaffId);
+        if (staff) {
+          btn.classList.remove('hidden');
+          btn.classList.add('inline-flex');
+          nameSpan.textContent = staff.name;
+          return;
+        }
+      }
+      btn.classList.add('hidden');
+      btn.classList.remove('inline-flex');
+    }
+
+    function jumpToFavorite() {
+      if (!state.favoriteStaffId) return;
+      state.selectedStaffId = state.favoriteStaffId;
+      clearStaffSearch();
+      switchTab('personal');
+      renderPersonalView();
+      showToast('고정된 내 근무표로 이동했습니다.');
+    }
+
+    function updateFavoriteToggleUI() {
+      const btn = document.getElementById('favToggleBtn');
+      const icon = document.getElementById('favStarIcon');
+      const text = document.getElementById('favBtnText');
+      const isFav = state.favoriteStaffId === state.selectedStaffId;
+
+      if (isFav) {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border border-amber-300 bg-amber-50 text-amber-800 transition active:scale-95';
+        icon.className = 'fa-solid fa-star text-amber-500';
+        text.textContent = '내 이름 고정됨';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 transition active:scale-95';
+        icon.className = 'fa-regular fa-star text-gray-400';
+        text.textContent = '내 이름으로 고정';
+      }
+    }
+
+    function setPersonalSubView(mode) {
+      state.personalSubView = mode;
+      const calBtn = document.getElementById('subBtn-calendar');
+      const listBtn = document.getElementById('subBtn-list');
+      const calContainer = document.getElementById('personalCalendarContainer');
+      const listContainer = document.getElementById('personalListContainer');
+
+      if (mode === 'calendar') {
+        calBtn.className = 'px-2.5 py-1 rounded-md font-bold bg-white text-indigo-600 shadow-sm transition';
+        listBtn.className = 'px-2.5 py-1 rounded-md font-semibold text-gray-600 transition';
+        calContainer.classList.remove('hidden');
+        listContainer.classList.add('hidden');
+      } else {
+        listBtn.className = 'px-2.5 py-1 rounded-md font-bold bg-white text-indigo-600 shadow-sm transition';
+        calBtn.className = 'px-2.5 py-1 rounded-md font-semibold text-gray-600 transition';
+        listContainer.classList.remove('hidden');
+        calContainer.classList.add('hidden');
+      }
+    }
+
+    /**
+     * 선택된 직원의 개인별 화면 전체 렌더링
+     */
+    function renderPersonalView() {
+      const staff = STAFF_DATA.find(s => s.id === state.selectedStaffId) || STAFF_DATA[0];
+      const groupTheme = getGroupTheme(staff.group);
+
+      updateFavoriteToggleUI();
+
+      // 프로필 배너 업데이트
+      document.getElementById('staffIdBadge').textContent = staff.id;
+      document.getElementById('staffNameTitle').textContent = staff.name;
+      const groupBadge = document.getElementById('staffGroupBadge');
+      groupBadge.textContent = staff.group;
+      groupBadge.className = `px-2 py-0.5 rounded-md text-xs font-bold ${groupTheme.badge}`;
+
+      // 오늘 근무 안내
+      const todayParsed = parseShift(staff.shifts[TODAY_DAY - 1]);
+      const todayDow = DAY_WEEKDAYS[TODAY_DAY].label;
+      const todayNoticeEl = document.getElementById('todayShiftNotice');
+      if (todayParsed.isOff) {
+        todayNoticeEl.innerHTML = `12월 ${TODAY_DAY}일(${todayDow}) 일정: <span class="font-bold text-gray-500">휴무</span>`;
+      } else {
+        const unitLabel = /^\d+(-\d+)*$/.test(todayParsed.label) ? ` (${formatUnitDescription(todayParsed.label)})` : '';
+        const hlText = todayParsed.highlight === 'red' ? ' [붉은색 강조]' : (todayParsed.highlight === 'blue' ? ' [남색 강조]' : '');
+        todayNoticeEl.innerHTML = `12월 ${TODAY_DAY}일(${todayDow}) 일정: <span class="font-bold text-indigo-600">${todayParsed.label}${unitLabel}${hlText}</span>`;
+      }
+
+      // 통계 계산
+      let workDays = 0;
+      let offDays = 0;
+      let dayShiftCount = 0;   // '주'
+      let nightShiftCount = 0; // '야'
+      let unitShiftCount = 0;  // 담당 호수 및 교육
+
+      staff.shifts.forEach(raw => {
+        const p = parseShift(raw);
+        if (p.isOff) {
+          offDays++;
+        } else {
+          workDays++;
+          if (p.label === '주') dayShiftCount++;
+          else if (p.label === '야') nightShiftCount++;
+          else unitShiftCount++;
+        }
+      });
+
+      // 통계 카드 렌더링
+      document.getElementById('personalStatsGrid').innerHTML = `
+        <div class="bg-white rounded-xl p-2.5 border border-gray-200/80 text-center shadow-2xs">
+          <p class="text-[11px] font-semibold text-gray-500">총 근무</p>
+          <p class="text-lg font-extrabold text-indigo-600 mt-0.5">${workDays}<span class="text-xs font-medium text-gray-500 ml-0.5">일</span></p>
+        </div>
+        <div class="bg-white rounded-xl p-2.5 border border-gray-200/80 text-center shadow-2xs">
+          <p class="text-[11px] font-semibold text-gray-500">휴무일</p>
+          <p class="text-lg font-extrabold text-gray-700 mt-0.5">${offDays}<span class="text-xs font-medium text-gray-500 ml-0.5">일</span></p>
+        </div>
+        <div class="bg-white rounded-xl p-2.5 border border-gray-200/80 text-center shadow-2xs">
+          <p class="text-[11px] font-semibold text-gray-500">주간/야간</p>
+          <p class="text-sm font-extrabold text-gray-900 mt-1">
+            <span class="text-blue-700">주${dayShiftCount}</span> · <span class="text-slate-800">야${nightShiftCount}</span>
+          </p>
+        </div>
+        <div class="bg-white rounded-xl p-2.5 border border-gray-200/80 text-center shadow-2xs">
+          <p class="text-[11px] font-semibold text-gray-500">호실·기타</p>
+          <p class="text-lg font-extrabold text-emerald-700 mt-0.5">${unitShiftCount}<span class="text-xs font-medium text-gray-500 ml-0.5">회</span></p>
+        </div>
+      `;
+
+      // 달력 그리드 렌더링
+      const calGrid = document.getElementById('calendarGrid');
+      calGrid.innerHTML = '';
+
+      // 12월 1일은 화요일 -> 앞의 일(0), 월(1) 2칸 빈 셀 삽입
+      for (let i = 0; i < START_DAY_OF_WEEK; i++) {
+        const emptyCell = document.createElement('div');
+        emptyCell.className = 'h-16 sm:h-20 rounded-xl bg-gray-50/40';
+        calGrid.appendChild(emptyCell);
+      }
+
+      // 1일 ~ 31일 달력 셀 생성
+      for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+        const dayInfo = DAY_WEEKDAYS[d];
+        const parsed = parseShift(staff.shifts[d - 1]);
+        const style = getShiftVisualStyle(parsed, staff.group);
+        const isToday = (d === TODAY_DAY);
+
+        // 요일별 날짜 숫자 색상
+        let dateNumColor = 'text-gray-700';
+        if (dayInfo.dow === 0) dateNumColor = 'text-red-500';
+        else if (dayInfo.dow === 6) dateNumColor = 'text-blue-600';
+
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.onclick = () => openDayDetailModal(staff, d);
+        cell.className = `h-16 sm:h-20 rounded-xl p-1 flex flex-col justify-between items-center border transition active:scale-95 relative ${
+          isToday ? 'ring-2 ring-indigo-600 border-indigo-600 bg-indigo-50/30' : 'border-gray-200/90 bg-white hover:border-gray-300'
+        }`;
+
+        cell.innerHTML = `
+          <div class="w-full flex items-center justify-between px-0.5">
+            <span class="text-[11px] sm:text-xs font-bold ${dateNumColor}">${d}</span>
+            ${isToday ? '<span class="text-[9px] font-bold bg-indigo-600 text-white px-1 rounded">오늘</span>' : ''}
+          </div>
+          <div class="w-full flex-1 flex items-center justify-center my-0.5">
+            <span class="w-full py-1 px-0.5 rounded-lg text-[11px] sm:text-xs text-center truncate leading-tight ${style.badgeClass}">
+              ${parsed.isOff ? '휴무' : parsed.label}
+            </span>
+          </div>
+        `;
+        calGrid.appendChild(cell);
+      }
+
+      // 리스트형 렌더링
+      const listContainer = document.getElementById('personalListContainer');
+      listContainer.innerHTML = '';
+
+      for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+        const dayInfo = DAY_WEEKDAYS[d];
+        const parsed = parseShift(staff.shifts[d - 1]);
+        const style = getShiftVisualStyle(parsed, staff.group);
+        const isToday = (d === TODAY_DAY);
+
+        let dowColor = 'text-gray-600';
+        if (dayInfo.dow === 0) dowColor = 'text-red-500';
+        else if (dayInfo.dow === 6) dowColor = 'text-blue-600';
+
+        const row = document.createElement('div');
+        row.onclick = () => openDayDetailModal(staff, d);
+        row.className = `py-2.5 px-2 flex items-center justify-between cursor-pointer hover:bg-gray-50 transition ${
+          isToday ? 'bg-indigo-50/60 rounded-xl px-3 my-1 border border-indigo-200' : ''
+        }`;
+
+        row.innerHTML = `
+          <div class="flex items-center gap-3">
+            <div class="w-16 flex items-center gap-1.5">
+              <span class="text-sm font-bold ${dowColor}">${d}일</span>
+              <span class="text-xs font-semibold ${dowColor}">(${dayInfo.label})</span>
+            </div>
+            ${isToday ? '<span class="text-[10px] font-bold bg-indigo-600 text-white px-1.5 py-0.5 rounded-md">오늘</span>' : ''}
+            <span class="text-xs text-gray-500">${style.desc}</span>
+          </div>
+          <div>
+            <span class="inline-block min-w-[64px] text-center px-2.5 py-1 rounded-lg text-xs ${style.badgeClass}">
+              ${parsed.isOff ? '휴무' : parsed.label}
+            </span>
+          </div>
+        `;
+        listContainer.appendChild(row);
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 5. 날짜별 근무자 조회 로직
+     * ============================================================================
+     */
+    function populateDailyDateSelect() {
+      const select = document.getElementById('dailyDateSelect');
+      const strip = document.getElementById('dateQuickStrip');
+      select.innerHTML = '';
+      strip.innerHTML = '';
+
+      for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+        const info = DAY_WEEKDAYS[d];
+        const opt = document.createElement('option');
+        opt.value = d;
+        opt.textContent = `2026년 12월 ${d}일 (${info.label})`;
+        if (d === state.selectedDailyDate) opt.selected = true;
+        select.appendChild(opt);
+
+        // 퀵 스크롤 칩 버튼
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.id = `dateChip-${d}`;
+        chip.onclick = () => onSelectDailyDate(d);
+        
+        let dowTextColor = 'text-gray-500';
+        if (info.dow === 0) dowTextColor = 'text-red-500';
+        else if (info.dow === 6) dowTextColor = 'text-blue-600';
+
+        chip.className = 'flex-shrink-0 w-11 py-1.5 rounded-xl border text-center transition flex flex-col items-center justify-center';
+        chip.innerHTML = `
+          <span class="text-[10px] font-semibold ${dowTextColor}">${info.label}</span>
+          <span class="text-xs font-bold mt-0.5">${d}</span>
+        `;
+        strip.appendChild(chip);
+      }
+    }
+
+    function onSelectDailyDate(day) {
+      if (day < 1) day = 31;
+      if (day > 31) day = 1;
+      state.selectedDailyDate = day;
+      document.getElementById('dailyDateSelect').value = day;
+      renderDailyView();
+    }
+
+    function changeDailyDate(delta) {
+      onSelectDailyDate(state.selectedDailyDate + delta);
+    }
+
+    function renderDailyView() {
+      const day = state.selectedDailyDate;
+      const filterText = document.getElementById('dailyStaffFilter').value.trim().toLowerCase();
+
+      // 퀵 스트립 활성화 표시
+      for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+        const chip = document.getElementById(`dateChip-${d}`);
+        if (!chip) continue;
+        if (d === day) {
+          chip.className = 'flex-shrink-0 w-11 py-1.5 rounded-xl border border-indigo-600 bg-indigo-600 text-white text-center shadow-sm transition flex flex-col items-center justify-center';
+          chip.querySelector('span:first-child').className = 'text-[10px] font-semibold text-indigo-100';
+          chip.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        } else {
+          const info = DAY_WEEKDAYS[d];
+          let dowColor = info.dow === 0 ? 'text-red-500' : (info.dow === 6 ? 'text-blue-600' : 'text-gray-500');
+          chip.className = 'flex-shrink-0 w-11 py-1.5 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-800 text-center transition flex flex-col items-center justify-center';
+          chip.querySelector('span:first-child').className = `text-[10px] font-semibold ${dowColor}`;
+        }
+      }
+
+      // 해당 날짜 근무자 분류
+      const categories = {
+        dayShift: [],   // 주간 ('주')
+        nightShift: [], // 야간 ('야')
+        unitShift: [],  // 호실별 및 교육 ('1-2', '3-4', '5-7', '8', '8-9', '10-11', '12-14', '9-12-14', '교육')
+        offShift: []    // 휴무
+      };
+
+      let totalWorking = 0;
+      let totalOff = 0;
+
+      STAFF_DATA.forEach(staff => {
+        const parsed = parseShift(staff.shifts[day - 1]);
+        if (parsed.isOff) {
+          totalOff++;
+        } else {
+          totalWorking++;
+        }
+
+        if (filterText && !staff.name.toLowerCase().includes(filterText) && !String(staff.id).includes(filterText)) {
+          return;
+        }
+
+        const item = { staff, parsed };
+        if (parsed.isOff) {
+          categories.offShift.push(item);
+        } else if (parsed.label === '주') {
+          categories.dayShift.push(item);
+        } else if (parsed.label === '야') {
+          categories.nightShift.push(item);
+        } else {
+          categories.unitShift.push(item);
+        }
+      });
+
+      document.getElementById('dailySummarySub').textContent = 
+        `총 출근 ${totalWorking}명 (주간 ${categories.dayShift.length} · 야간 ${categories.nightShift.length} · 호실 ${categories.unitShift.length}) · 휴무 ${totalOff}명`;
+
+      const container = document.getElementById('dailyGroupsContainer');
+      container.innerHTML = '';
+
+      const groupConfigs = [
+        {
+          key: 'dayShift',
+          title: '주간 근무 (주)',
+          icon: 'fa-sun text-amber-500',
+          headerBg: 'bg-sky-50 border-sky-200 text-sky-950',
+          items: categories.dayShift
+        },
+        {
+          key: 'nightShift',
+          title: '야간 근무 (야)',
+          icon: 'fa-moon text-indigo-500',
+          headerBg: 'bg-slate-100 border-slate-300 text-slate-900',
+          items: categories.nightShift
+        },
+        {
+          key: 'unitShift',
+          title: '근무자별 호실',
+          icon: 'fa-door-open text-emerald-600',
+          headerBg: 'bg-emerald-50 border-emerald-200 text-emerald-950',
+          items: categories.unitShift
+        },
+        {
+          key: 'offShift',
+          title: '휴무자',
+          icon: 'fa-bed text-gray-400',
+          headerBg: 'bg-gray-100 border-gray-200 text-gray-700',
+          items: categories.offShift
+        }
+      ];
+
+      groupConfigs.forEach(cfg => {
+        const card = document.createElement('div');
+        card.className = 'bg-white rounded-2xl shadow-sm border border-gray-200/80 overflow-hidden';
+
+        let itemsHtml = '';
+        if (cfg.items.length === 0) {
+          itemsHtml = `<p class="p-4 text-xs text-gray-400 text-center">해당 근무자가 없습니다.</p>`;
+        } else {
+          itemsHtml = `<div class="p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">`;
+          cfg.items.forEach(({ staff, parsed }) => {
+            const groupTheme = getGroupTheme(staff.group);
+            const shiftStyle = getShiftVisualStyle(parsed, staff.group);
+            const isFav = staff.id === state.favoriteStaffId;
+
+            itemsHtml += `
+              <button type="button" onclick="jumpToStaffFromDaily(${staff.id})" 
+                class="flex items-center justify-between p-2 rounded-xl border border-gray-200/90 hover:border-indigo-400 bg-white text-left transition active:scale-95">
+                <div class="min-w-0 pr-1">
+                  <div class="flex items-center gap-1">
+                    <span class="w-2 h-2 rounded-full flex-shrink-0 ${groupTheme.dot}"></span>
+                    <span class="text-xs font-bold text-gray-900 truncate">${isFav ? '★' : ''}${staff.name}</span>
+                  </div>
+                  <span class="text-[10px] text-gray-400 pl-3">${staff.id}번 · ${staff.group}</span>
+                </div>
+                <span class="flex-shrink-0 px-2 py-0.5 rounded-md text-[11px] ${shiftStyle.badgeClass}">
+                  ${parsed.isOff ? '휴무' : parsed.label}
+                </span>
+              </button>
+            `;
+          });
+          itemsHtml += `</div>`;
+        }
+
+        card.innerHTML = `
+          <div class="px-3.5 py-2.5 border-b flex items-center justify-between ${cfg.headerBg}">
+            <div class="flex items-center gap-2 text-xs sm:text-sm font-bold">
+              <i class="fa-solid ${cfg.icon}"></i>
+              <span>${cfg.title}</span>
+            </div>
+            <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-white/80 text-gray-800">${cfg.items.length}명</span>
+          </div>
+          ${itemsHtml}
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function jumpToStaffFromDaily(staffId) {
+      state.selectedStaffId = staffId;
+      clearStaffSearch();
+      switchTab('personal');
+      renderPersonalView();
+    }
+
+    /**
+     * ============================================================================
+     * 6. 전체 근무표 매트릭스 뷰 (Sticky 행/열)
+     * ============================================================================
+     */
+    function setMatrixGroupFilter(groupName) {
+      state.matrixGroupFilter = groupName;
+      ['ALL', '노랑조', '연보라조', '회색조'].forEach(g => {
+        const btn = document.getElementById(`mFilter-${g}`);
+        if (!btn) return;
+        if (g === groupName) {
+          btn.classList.add('ring-2', 'ring-indigo-500', 'font-extrabold');
+        } else {
+          btn.classList.remove('ring-2', 'ring-indigo-500', 'font-extrabold');
+        }
+      });
+      renderMatrixView();
+    }
+
+    function renderMatrixView() {
+      const table = document.getElementById('fullScheduleTable');
+      const filteredStaff = state.matrixGroupFilter === 'ALL'
+        ? STAFF_DATA
+        : STAFF_DATA.filter(s => s.group === state.matrixGroupFilter);
+
+      // THEAD: 1행(날짜), 2행(요일) 고정
+      let theadHtml = `<thead class="sticky top-0 z-20 bg-gray-100 sticky-row-shadow">`;
+      
+      // 날짜 행
+      theadHtml += `<tr>`;
+      theadHtml += `<th rowspan="2" class="sticky left-0 z-30 bg-gray-200 border border-gray-300 px-2 py-2 text-center font-bold text-gray-800 w-9 min-w-[36px]">연번</th>`;
+      theadHtml += `<th rowspan="2" class="sticky left-[36px] z-30 bg-gray-200 border border-gray-300 px-2.5 py-2 text-center font-bold text-gray-800 min-w-[82px] sticky-col-shadow">성명</th>`;
+      
+      for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+        const info = DAY_WEEKDAYS[d];
+        const isToday = (d === TODAY_DAY);
+        let colorClass = 'text-gray-800';
+        if (info.dow === 0) colorClass = 'text-red-600';
+        else if (info.dow === 6) colorClass = 'text-blue-600';
+
+        theadHtml += `<th class="border border-gray-300 px-1.5 py-1 text-center font-bold min-w-[44px] ${
+          isToday ? 'bg-indigo-600 text-white' : `bg-gray-100 ${colorClass}`
+        }">${d}</th>`;
+      }
+      theadHtml += `</tr>`;
+
+      // 요일 행
+      theadHtml += `<tr>`;
+      for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+        const info = DAY_WEEKDAYS[d];
+        const isToday = (d === TODAY_DAY);
+        let colorClass = 'text-gray-600';
+        if (info.dow === 0) colorClass = 'text-red-600';
+        else if (info.dow === 6) colorClass = 'text-blue-600';
+
+        theadHtml += `<th class="border border-gray-300 px-1.5 py-1 text-center font-semibold text-[11px] ${
+          isToday ? 'bg-indigo-500 text-white' : `bg-gray-100 ${colorClass}`
+        }">${info.label}</th>`;
+      }
+      theadHtml += `</tr></thead>`;
+
+      // TBODY: 23명 직원 행
+      let tbodyHtml = `<tbody>`;
+      filteredStaff.forEach(staff => {
+        const groupTheme = getGroupTheme(staff.group);
+        const isFav = staff.id === state.favoriteStaffId;
+
+        tbodyHtml += `<tr class="hover:brightness-95 transition">`;
+        // 고정 연번 셀
+        tbodyHtml += `<td class="sticky left-0 z-10 ${groupTheme.bgHeader} border border-gray-300 px-1.5 py-2 text-center font-bold text-gray-800">${staff.id}</td>`;
+        // 고정 성명 셀 (클릭 시 개인표 이동)
+        tbodyHtml += `<td onclick="jumpToStaffFromDaily(${staff.id})" class="sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-gray-300 px-2 py-2 text-left font-bold text-gray-900 cursor-pointer sticky-col-shadow">
+          ${isFav ? '<span class="text-amber-600 mr-0.5">★</span>' : ''}${staff.name}
+        </td>`;
+
+        // 1일~31일 근무 셀
+        for (let d = 1; d <= DAYS_IN_MONTH; d++) {
+          const parsed = parseShift(staff.shifts[d - 1]);
+          const style = getShiftVisualStyle(parsed, staff.group);
+          const isToday = (d === TODAY_DAY);
+
+          // 일반 근무 셀 배경 유지 (휴무면 조 배경색 연하게 유지하여 원본 표 느낌 구현)
+          let cellBgClass = style.cellClass;
+          if (parsed.isOff) {
+            cellBgClass = `${groupTheme.bgCell} text-gray-400`;
+          }
+
+          tbodyHtml += `<td onclick="openDayDetailModalById(${staff.id}, ${d})" 
+            class="border border-gray-300 px-1 py-2 text-center cursor-pointer ${cellBgClass} ${isToday ? 'ring-2 ring-inset ring-indigo-600' : ''}">
+            ${parsed.isOff ? '' : parsed.label}
+          </td>`;
+        }
+        tbodyHtml += `</tr>`;
+      });
+      tbodyHtml += `</tbody>`;
+
+      table.innerHTML = theadHtml + tbodyHtml;
+    }
+
+    /**
+     * ============================================================================
+     * 7. 날짜 상세 모달 팝업
+     * ============================================================================
+     */
+    function openDayDetailModalById(staffId, day) {
+      const staff = STAFF_DATA.find(s => s.id === staffId);
+      if (staff) openDayDetailModal(staff, day);
+    }
+
+    function openDayDetailModal(staff, day) {
+      const info = DAY_WEEKDAYS[day];
+      const parsed = parseShift(staff.shifts[day - 1]);
+      const style = getShiftVisualStyle(parsed, staff.group);
+
+      document.getElementById('modalTitle').textContent = `2026년 12월 ${day}일 (${info.label})`;
+      document.getElementById('modalSubtitle').textContent = `${staff.id}번 ${staff.name} · ${staff.group}`;
+
+      // 같은 날 동일한 근무를 서는 동료 찾기
+      const sameShiftPeers = STAFF_DATA.filter(s => {
+        if (s.id === staff.id) return false;
+        const p = parseShift(s.shifts[day - 1]);
+        return p.label === parsed.label;
+      });
+
+      const peersHtml = sameShiftPeers.length > 0
+        ? sameShiftPeers.map(p => `<span class="inline-block px-2 py-1 rounded-lg bg-gray-100 text-gray-800 text-xs font-semibold">${p.name}</span>`).join(' ')
+        : `<span class="text-xs text-gray-400">동일 일정 인원이 없습니다.</span>`;
+
+      const peerTitleLabel = parsed.isOff
+        ? '휴무'
+        : (/^\d+(-\d+)*$/.test(parsed.label) ? `${parsed.label} (${formatUnitDescription(parsed.label)})` : parsed.label);
+
+      document.getElementById('modalBody').innerHTML = `
+        <div class="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-between">
+          <div>
+            <p class="text-xs text-gray-500 font-medium">배정 근무</p>
+            <p class="text-sm font-bold text-gray-900 mt-0.5">${style.desc}</p>
+          </div>
+          <span class="px-3.5 py-1.5 rounded-xl text-sm ${style.badgeClass}">
+            ${parsed.isOff ? '휴무' : parsed.label}
+          </span>
+        </div>
+
+        <div>
+          <p class="text-xs font-bold text-gray-600 mb-2">같은 날 '${peerTitleLabel}' 인원 (${sameShiftPeers.length}명)</p>
+          <div class="flex flex-wrap gap-1.5">
+            ${peersHtml}
+          </div>
+        </div>
+      `;
+
+      const goBtn = document.getElementById('modalGoDailyBtn');
+      goBtn.onclick = () => {
+        closeDayModal();
+        onSelectDailyDate(day);
+        switchTab('daily');
+      };
+
+      document.getElementById('dayDetailModal').classList.remove('hidden');
+    }
+
+    function closeDayModal() {
+      document.getElementById('dayDetailModal').classList.add('hidden');
+    }
+
+    // 모달 바깥 영역 클릭 시 닫기
+    const dayDetailModalEl = document.getElementById('dayDetailModal');
+    if (dayDetailModalEl) {
+      dayDetailModalEl.addEventListener('click', function(e) {
+        if (e.target === this) {
+          closeDayModal();
+        }
+      });
+    }
+
+    // 앱 초기화 실행
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
