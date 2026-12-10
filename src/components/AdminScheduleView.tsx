@@ -219,30 +219,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     return { dailyTotals: totals, staffMetrics: metrics, warnings: foundWarnings };
   }, [draft.staff, daysInMonth, weekdays]);
 
-  const handleDownloadZip = async (kind: 'source' | 'pages') => {
-    const filename = kind === 'pages' ? 'care-schedule-pages.zip' : 'caregiver-schedule.zip';
-    try {
-      const res = await fetch(`/download/${filename}`);
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || contentType.includes('text/html')) {
-        onShowToast('개발 서버 환경에서만 ZIP 직접 다운로드를 지원합니다.');
-        return;
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      onShowToast(`${filename} 다운로드를 시작했습니다.`);
-    } catch {
-      onShowToast('다운로드 중 오류가 발생했습니다.');
-    }
-  };
-
   if (!authReady) {
     return (
       <div className="max-w-md mx-auto my-8 bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-500">
@@ -374,28 +350,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             </div>
           </div>
         )}
-
-        <div className="pt-3 border-t border-slate-100 space-y-2">
-          <p className="text-xs text-slate-500">GitHub Pages 배포용 다운로드</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleDownloadZip('pages')}
-              className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Pages 빌드 ZIP</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadZip('source')}
-              className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>전체 소스 ZIP</span>
-            </button>
-          </div>
-        </div>
       </div>
     );
   }
@@ -574,6 +528,11 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   };
 
   const handleExportCsv = () => {
+    const toCsvPlainText = (val: string): string => {
+      if (!val) return '""';
+      const escaped = val.replace(/"/g, '""');
+      return `"=""${escaped}"""`;
+    };
     const header = ['연번', '성명', '조', ...weekdays.map((w) => `${w.day}일(${w.label})`)];
     const lines = [header.join(',')];
     draft.staff.forEach((s) => {
@@ -581,10 +540,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         String(s.id),
         `"${s.name.replace(/"/g, '""')}"`,
         `"${s.group}"`,
-        ...weekdays.map((w) => {
-          const val = s.shifts[w.day - 1] || '';
-          return `"${val.replace(/"/g, '""')}"`;
-        }),
+        ...weekdays.map((w) => toCsvPlainText(s.shifts[w.day - 1] || '')),
       ];
       lines.push(cells.join(','));
     });
@@ -769,22 +725,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             >
               <Upload className="w-3.5 h-3.5" />
               <span>JSON 불러오기</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadZip('pages')}
-              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Pages 빌드 ZIP</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadZip('source')}
-              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>전체 소스 ZIP</span>
             </button>
             <input
               ref={fileInputRef}
