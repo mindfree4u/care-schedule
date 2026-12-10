@@ -1,4 +1,4 @@
-import { formatUnitDescription } from '../data/seedDecember2026.ts';
+import { formatUnitDescription } from './scheduleHelpers.ts';
 import type { ParsedShift, StaffGroup } from '../types/schedule.ts';
 
 export interface GroupTheme {

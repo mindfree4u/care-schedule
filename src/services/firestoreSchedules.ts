@@ -17,7 +17,7 @@ import {
   normalizeShiftsLength,
   SEED_DECEMBER_2026,
   STAFF_GROUPS,
-} from '../data/seedDecember2026.ts';
+} from '../utils/scheduleHelpers.ts';
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type { MonthlySchedule, MonthStatus, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
 

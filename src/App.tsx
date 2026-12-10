@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   CalendarCheck,
   CalendarDays,
@@ -23,7 +30,7 @@ import {
   getDaysInYearMonth,
   normalizeShiftsLength,
   SEED_DECEMBER_2026,
-} from './data/seedDecember2026.ts';
+} from './utils/scheduleHelpers.ts';
 import { auth, googleProvider } from './firebase.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import {
@@ -80,6 +87,7 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [authError, setAuthError] = useState<{ code: string; message: string; hostname: string } | null>(null);
 
   const [monthsMap, setMonthsMap] = useState<Record<string, FirestoreMonthDoc>>(() => {
     const cached = readCachedSchedules();
@@ -131,16 +139,30 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
+  // Handle redirect auth result when returning to top-level window
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err: unknown) => {
+      const code = (err as { code?: string })?.code || 'auth/redirect-failed';
+      const message = err instanceof Error ? err.message : '로그인 처리에 실패했습니다.';
+      setAuthError({ code, message, hostname: window.location.hostname });
+    });
+  }, []);
+
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
+        setAuthError(null);
         try {
           const adminFlag = await checkIsAdminUser(user);
           setIsAdmin(adminFlag);
           if (adminFlag) {
-            await ensureSeedDecemberInFirestore(user.uid);
+            try {
+              await ensureSeedDecemberInFirestore(user.uid);
+            } catch {
+              // Keep admin state even if initial seed encounters offline or transient state
+            }
           }
         } catch {
           setIsAdmin(false);
@@ -211,13 +233,39 @@ export default function App() {
     setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
   };
 
-  const handleGoogleLogin = async () => {
+  const handleGoogleLogin = async (useRedirect = false) => {
+    setAuthError(null);
+    const inIframe = typeof window !== 'undefined' && window.self !== window.top;
     try {
+      if (useRedirect && !inIframe) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
       await signInWithPopup(auth, googleProvider);
       showToast('Google 계정으로 로그인했습니다.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '로그인에 실패했습니다.';
-      showToast(msg.includes('popup-closed') ? '로그인이 취소되었습니다.' : 'Google 로그인에 실패했습니다.');
+      const code = (err as { code?: string })?.code || 'auth/unknown';
+      const message = err instanceof Error ? err.message : '로그인에 실패했습니다.';
+      if ((code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') && !inIframe) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          const rCode = (redirectErr as { code?: string })?.code || code;
+          const rMsg = redirectErr instanceof Error ? redirectErr.message : message;
+          setAuthError({ code: rCode, message: rMsg, hostname: window.location.hostname });
+          showToast('Google 로그인에 실패했습니다.');
+          return;
+        }
+      }
+      setAuthError({ code, message, hostname: window.location.hostname });
+      if (code === 'auth/unauthorized-domain') {
+        showToast(`승인되지 않은 도메인(${window.location.hostname})입니다.`);
+      } else if (code === 'auth/popup-closed-by-user') {
+        showToast('로그인 팝업이 닫혔습니다.');
+      } else {
+        showToast(`Google 로그인 실패 (${code})`);
+      }
     }
   };
 
@@ -302,9 +350,14 @@ export default function App() {
       staff: staffRows,
     };
 
-    await createMonthInFirestore(created, firebaseUser.uid);
+    const existing = monthsMap[params.yearMonth];
+    if (existing && existing.ownerUid) {
+      await updateMonthInFirestore(created, firebaseUser.uid, existing.editorUids);
+    } else {
+      await createMonthInFirestore(created, firebaseUser.uid);
+    }
     setSelectedYearMonth(params.yearMonth);
-    showToast(`${formatYearMonthLabel(params.yearMonth)} 근무표가 생성되었습니다.`);
+    showToast(`${formatYearMonthLabel(params.yearMonth)} 근무표가 ${existing?.ownerUid ? '업데이트' : '생성'}되었습니다.`);
     return { ok: true };
   };
 
@@ -511,9 +564,11 @@ export default function App() {
             firebaseUser={firebaseUser}
             authReady={authReady}
             isAdmin={isAdmin}
+            authError={authError}
             months={months}
             currentSchedule={currentSchedule}
-            onGoogleLogin={handleGoogleLogin}
+            onGoogleLogin={() => handleGoogleLogin(false)}
+            onGoogleRedirectLogin={() => handleGoogleLogin(true)}
             onLogout={handleGoogleLogout}
             onSaveSchedule={handleSaveScheduleToFirestore}
             onTogglePublish={handleTogglePublishInFirestore}

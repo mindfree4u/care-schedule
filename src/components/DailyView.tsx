@@ -5,7 +5,7 @@ import {
   getDaysInYearMonth,
   getMonthWeekdays,
   parseShift,
-} from '../data/seedDecember2026.ts';
+} from '../utils/scheduleHelpers.ts';
 import type { MonthlySchedule, ParsedShift, StaffScheduleRow } from '../types/schedule.ts';
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 

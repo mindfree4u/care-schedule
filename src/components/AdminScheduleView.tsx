@@ -31,7 +31,7 @@ import {
   parseShift,
   SHIFT_PRESETS,
   STAFF_GROUPS,
-} from '../data/seedDecember2026.ts';
+} from '../utils/scheduleHelpers.ts';
 import type {
   MonthlySchedule,
   MonthStatus,
@@ -46,9 +46,11 @@ interface AdminScheduleViewProps {
   firebaseUser: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  authError?: { code: string; message: string; hostname: string } | null;
   months: MonthSummary[];
   currentSchedule: MonthlySchedule;
   onGoogleLogin: () => Promise<void>;
+  onGoogleRedirectLogin?: () => Promise<void>;
   onLogout: () => Promise<void>;
   onSaveSchedule: (schedule: MonthlySchedule, overrideStatus?: MonthStatus) => Promise<void>;
   onTogglePublish: (yearMonth: string, nextStatus: MonthStatus) => Promise<void>;
@@ -77,9 +79,11 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   firebaseUser,
   authReady,
   isAdmin,
+  authError,
   months,
   currentSchedule,
   onGoogleLogin,
+  onGoogleRedirectLogin,
   onLogout,
   onSaveSchedule,
   onTogglePublish,
@@ -263,14 +267,85 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         </div>
 
         {!firebaseUser ? (
-          <button
-            type="button"
-            onClick={onGoogleLogin}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>Google 계정으로 관리자 로그인</span>
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={onGoogleLogin}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Google 계정으로 관리자 로그인</span>
+            </button>
+
+            {typeof window !== 'undefined' && window.self === window.top ? (
+              onGoogleRedirectLogin && (
+                <button
+                  type="button"
+                  onClick={onGoogleRedirectLogin}
+                  className="w-full min-h-[40px] py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors"
+                >
+                  팝업이 안 열릴 때: 현재 창으로 로그인
+                </button>
+              )
+            ) : (
+              typeof window !== 'undefined' && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[40px] py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center justify-center transition-colors"
+                >
+                  새 탭에서 열어 로그인하기 (팝업 오류 시)
+                </a>
+              )
+            )}
+
+            {authError && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-950 space-y-1.5">
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>로그인 오류 ({authError.code})</span>
+                </p>
+                {authError.code === 'auth/unauthorized-domain' ? (
+                  <>
+                    <p className="text-rose-900 leading-relaxed">
+                      현재 접속 도메인(<strong>{authError.hostname}</strong>)이 Firebase 승인 도메인에 등록되지 않아 팝업이 즉시 닫혔습니다.
+                    </p>
+                    <p className="text-[11px] text-rose-800 leading-relaxed">
+                      Firebase 콘솔 → Authentication → Settings → 승인된 도메인에 위 주소를 추가해 주세요.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(authError.hostname);
+                        onShowToast(`${authError.hostname} 복사됨`);
+                      }}
+                      className="mt-1 px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 font-bold text-[11px] hover:bg-rose-100"
+                    >
+                      도메인 복사 ({authError.hostname})
+                    </button>
+                  </>
+                ) : authError.code === 'auth/popup-closed-by-user' || authError.code === 'auth/popup-blocked' ? (
+                  <div className="space-y-1.5 text-rose-900 leading-relaxed">
+                    <p>
+                      미리보기 프레임(iframe)이나 브라우저의 팝업·서드파티 쿠키 제한으로 로그인 창 연결이 끊겼습니다.
+                    </p>
+                    <p className="text-[11px] text-rose-800">
+                      {typeof window !== 'undefined' && window.self !== window.top
+                        ? '위의 "새 탭에서 열어 로그인하기"를 눌러 단독 창에서 여신 뒤 로그인해 주세요.'
+                        : '위의 "팝업이 안 열릴 때: 현재 창으로 로그인" 버튼을 사용해 주세요.'}
+                    </p>
+                  </div>
+                ) : authError.code === 'auth/operation-not-allowed' ? (
+                  <p className="text-rose-900 leading-relaxed">
+                    Firebase 콘솔 → Authentication → Sign-in method에서 Google 로그인이 활성화되어 있는지 확인해 주세요.
+                  </p>
+                ) : (
+                  <p className="text-rose-900 leading-relaxed break-all">{authError.message}</p>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
           <div className="space-y-3">
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1.5">

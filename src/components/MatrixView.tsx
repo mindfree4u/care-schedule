@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { MousePointerClick } from 'lucide-react';
-import { getMonthWeekdays, parseShift, STAFF_GROUPS } from '../data/seedDecember2026.ts';
+import { getMonthWeekdays, parseShift, STAFF_GROUPS } from '../utils/scheduleHelpers.ts';
 import type { MonthlySchedule, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 

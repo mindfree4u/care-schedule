@@ -1,6 +1,6 @@
 import React from 'react';
 import { CalendarDays, X } from 'lucide-react';
-import { formatUnitDescription, formatYearMonthLabel, getMonthWeekdays, parseShift } from '../data/seedDecember2026.ts';
+import { formatUnitDescription, formatYearMonthLabel, getMonthWeekdays, parseShift } from '../utils/scheduleHelpers.ts';
 import type { MonthlySchedule, StaffScheduleRow } from '../types/schedule.ts';
 import { getShiftVisualStyle } from '../utils/shiftStyles.ts';
 

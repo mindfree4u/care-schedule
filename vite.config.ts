@@ -51,7 +51,8 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          globIgnores: ['**/node_modules/**/*', 'sw.js', 'workbox-*.js', '**/assets/aistudio/**'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/download\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

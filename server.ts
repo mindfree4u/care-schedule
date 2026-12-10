@@ -12,7 +12,7 @@ import {
   normalizeShiftsLength,
   SEED_DECEMBER_2026,
   STAFF_GROUPS,
-} from './src/data/seedDecember2026.ts';
+} from './src/utils/scheduleHelpers.ts';
 import type { MonthlySchedule, MonthStatus, MonthSummary, StaffGroup, StaffScheduleRow } from './src/types/schedule.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -212,6 +212,10 @@ function toMonthSummary(m: MonthlySchedule): MonthSummary {
 
 async function startServer() {
   const app = express();
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
 
   // Ensure initial store exists on boot
