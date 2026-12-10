@@ -15,11 +15,11 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: basePath,
           name: '스마트 근무표 & 월별 편성기',
-          short_name: '근무표',
+          short_name: '에벤에셀 근무표',
           description: '직원별·날짜별·전체 근무표 조회 및 관리자 월별 근무 편성 모바일 앱',
           theme_color: '#4f46e5',
           background_color: '#f8fafc',

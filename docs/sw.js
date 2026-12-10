@@ -78,49 +78,46 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "pwa-maskable-512x512.png",
-    "revision": "e53653632a5fe2fabdcbab37259aae66"
+    "revision": "f80c2e1ab7304292092b12527139c84a"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "166fbbb0f01f9fee7330953d96a5517e"
+    "revision": "cf556ddd782867f1f6ee025d56ddee9e"
   }, {
     "url": "pwa-192x192.png",
-    "revision": "11adeb29fdfce49137c414ffef37770c"
+    "revision": "ae20add36a4a15cf0ea7d5e989326171"
   }, {
     "url": "index.html",
-    "revision": "e4e0749a357e495029d3e15c1a3b439c"
+    "revision": "8a5eec6ac86b93d5c81b9d596fef9682"
   }, {
     "url": "icon.svg",
     "revision": "24f0d316bc0d8facec674f6b422c146d"
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "67c90e9b92d0bae4c031889198bedb6b"
+    "revision": "59e9b1fe8b85dbde6c39e8e0c95115f9"
   }, {
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/index-hyEgJ8A0.js",
+    "url": "assets/index-p02L3qxs.js",
     "revision": null
   }, {
-    "url": "assets/index-CTCC8Ff4.css",
+    "url": "assets/index-ClKdFudu.css",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "67c90e9b92d0bae4c031889198bedb6b"
-  }, {
-    "url": "icon.svg",
-    "revision": "24f0d316bc0d8facec674f6b422c146d"
+    "revision": "59e9b1fe8b85dbde6c39e8e0c95115f9"
   }, {
     "url": "pwa-192x192.png",
-    "revision": "11adeb29fdfce49137c414ffef37770c"
+    "revision": "ae20add36a4a15cf0ea7d5e989326171"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "166fbbb0f01f9fee7330953d96a5517e"
+    "revision": "cf556ddd782867f1f6ee025d56ddee9e"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "e53653632a5fe2fabdcbab37259aae66"
+    "revision": "f80c2e1ab7304292092b12527139c84a"
   }, {
     "url": "manifest.webmanifest",
-    "revision": "3305bee77b8928eff082e294e8a193f5"
+    "revision": "e770357546efed365e52d107755a1fb9"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {

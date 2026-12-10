@@ -72,6 +72,11 @@
           "maxLength": 60,
           "description": "Display label for the administrator."
         },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional Google email address of the administrator for identification."
+        },
         "addedByUid": {
           "type": "string",
           "minLength": 1,
@@ -85,6 +90,42 @@
         }
       },
       "required": ["uid", "label", "addedByUid", "createdAt"]
+    },
+    "AdminRequest": {
+      "title": "AdminRequest",
+      "description": "Pending co-admin access request keyed by requester Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user requesting co-admin access."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified email of the requesting user."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Requester name or role note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending"],
+          "description": "Pending request state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was submitted."
+        }
+      },
+      "required": ["uid", "email", "label", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -94,7 +135,11 @@
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Authorized admin UID registry isolated from public queries."
+      "description": "Authorized co-admin UID registry readable/manageable by admins."
+    },
+    "/adminRequests/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRequest" },
+      "description": "Pending co-admin access requests submitted by verified signed-in users and reviewed by primary admin."
     }
   }
 }

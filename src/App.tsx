@@ -34,14 +34,27 @@ import {
 import { auth, googleProvider } from './firebase.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import {
+  type AdminRequestDoc,
+  type AdminUserDoc,
+  approveAdminRequest,
+  BOOTSTRAP_ADMIN_EMAIL,
+  cancelAdminRequest,
   checkIsAdminUser,
   createMonthInFirestore,
+  deleteAdminInFirestore,
   deleteMonthInFirestore,
   ensureSeedDecemberInFirestore,
   type FirestoreMonthDoc,
   grantAdminByUid,
+  rejectAdminRequest,
+  submitAdminRequest,
+  subscribeAdminRequests,
+  subscribeAdmins,
   subscribeMonths,
+  subscribeMyAdminRequest,
+  subscribeMyAdminStatus,
   toggleMonthStatusInFirestore,
+  updateAdminLabelInFirestore,
   updateMonthInFirestore,
 } from './services/firestoreSchedules.ts';
 import type {
@@ -87,6 +100,9 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminsList, setAdminsList] = useState<AdminUserDoc[]>([]);
+  const [adminRequests, setAdminRequests] = useState<AdminRequestDoc[]>([]);
+  const [myAdminRequest, setMyAdminRequest] = useState<AdminRequestDoc | null>(null);
   const [authError, setAuthError] = useState<{ code: string; message: string; hostname: string } | null>(null);
 
   const [monthsMap, setMonthsMap] = useState<Record<string, FirestoreMonthDoc>>(() => {
@@ -174,6 +190,75 @@ export default function App() {
     });
     return () => unsubscribe();
   }, []);
+
+  const isBootstrapAdmin = Boolean(
+    firebaseUser?.emailVerified && firebaseUser.email === BOOTSTRAP_ADMIN_EMAIL
+  );
+
+  // Real-time own admin status listener (reflects instant approval or removal)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+    if (firebaseUser.email === BOOTSTRAP_ADMIN_EMAIL) return;
+    const unsubscribe = subscribeMyAdminStatus(
+      firebaseUser,
+      (adminFlag) => {
+        setIsAdmin(adminFlag);
+      },
+      () => {
+        // Error surfaced via handleFirestoreError
+      }
+    );
+    return () => unsubscribe();
+  }, [authReady, firebaseUser]);
+
+  // Real-time co-admin list listener for authorized admins
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAdmin) {
+      setAdminsList([]);
+      return;
+    }
+    const unsubscribe = subscribeAdmins(
+      firebaseUser,
+      isAdmin,
+      (list) => setAdminsList(list),
+      () => {
+        // Error surfaced via handleFirestoreError
+      }
+    );
+    return () => unsubscribe();
+  }, [authReady, firebaseUser, isAdmin]);
+
+  // Real-time pending co-admin requests listener for bootstrap admin
+  useEffect(() => {
+    if (!authReady || !isBootstrapAdmin) {
+      setAdminRequests([]);
+      return;
+    }
+    const unsubscribe = subscribeAdminRequests(
+      isBootstrapAdmin,
+      (list) => setAdminRequests(list),
+      () => {
+        // Error surfaced via handleFirestoreError
+      }
+    );
+    return () => unsubscribe();
+  }, [authReady, isBootstrapAdmin]);
+
+  // Real-time pending request status for signed-in non-admin users
+  useEffect(() => {
+    if (!authReady || !firebaseUser || isAdmin || !firebaseUser.emailVerified) {
+      setMyAdminRequest(null);
+      return;
+    }
+    const unsubscribe = subscribeMyAdminRequest(
+      firebaseUser,
+      (req) => setMyAdminRequest(req),
+      () => {
+        // Error surfaced via handleFirestoreError
+      }
+    );
+    return () => unsubscribe();
+  }, [authReady, firebaseUser, isAdmin]);
 
   // Real-time Firestore listener (only after auth state is ready)
   useEffect(() => {
@@ -375,10 +460,46 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleGrantAdmin = async (uid: string, label: string) => {
+  const handleGrantAdmin = async (uid: string, label: string, email?: string) => {
     if (!firebaseUser || !isAdmin) return;
-    await grantAdminByUid(uid, label, firebaseUser.uid);
-    showToast('관리자 권한이 등록되었습니다.');
+    await grantAdminByUid(uid, label, firebaseUser.uid, email);
+    showToast('공동 관리자 권한이 등록되었습니다.');
+  };
+
+  const handleUpdateAdminLabel = async (uid: string, label: string) => {
+    if (!firebaseUser || !isAdmin) return;
+    await updateAdminLabelInFirestore(uid, label);
+    showToast('공동 관리자 이름이 수정되었습니다.');
+  };
+
+  const handleDeleteAdmin = async (uid: string) => {
+    if (!firebaseUser || !isAdmin) return;
+    await deleteAdminInFirestore(uid);
+    showToast('공동 관리자 권한이 삭제되었습니다.');
+  };
+
+  const handleSubmitAdminRequest = async (label: string) => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !firebaseUser.email) return;
+    await submitAdminRequest(firebaseUser.uid, firebaseUser.email, label);
+    showToast('공동 관리자 권한 요청을 전송했습니다.');
+  };
+
+  const handleCancelAdminRequest = async () => {
+    if (!firebaseUser) return;
+    await cancelAdminRequest(firebaseUser.uid);
+    showToast('공동 관리자 권한 요청을 취소했습니다.');
+  };
+
+  const handleApproveAdminRequest = async (req: AdminRequestDoc) => {
+    if (!firebaseUser || !isBootstrapAdmin) return;
+    await approveAdminRequest(req, firebaseUser.uid);
+    showToast(`${req.label}님에게 공동 관리자 권한을 부여했습니다.`);
+  };
+
+  const handleRejectAdminRequest = async (uid: string) => {
+    if (!firebaseUser || !isBootstrapAdmin) return;
+    await rejectAdminRequest(uid);
+    showToast('권한 요청을 거절(삭제)했습니다.');
   };
 
   const handleToggleFavorite = (staffId: number) => {
@@ -564,6 +685,10 @@ export default function App() {
             firebaseUser={firebaseUser}
             authReady={authReady}
             isAdmin={isAdmin}
+            isBootstrapAdmin={isBootstrapAdmin}
+            adminsList={adminsList}
+            adminRequests={adminRequests}
+            myAdminRequest={myAdminRequest}
             authError={authError}
             months={months}
             currentSchedule={currentSchedule}
@@ -575,6 +700,12 @@ export default function App() {
             onCreateMonth={handleCreateMonthInFirestore}
             onDeleteMonth={handleDeleteMonthInFirestore}
             onGrantAdmin={handleGrantAdmin}
+            onUpdateAdminLabel={handleUpdateAdminLabel}
+            onDeleteAdmin={handleDeleteAdmin}
+            onSubmitAdminRequest={handleSubmitAdminRequest}
+            onCancelAdminRequest={handleCancelAdminRequest}
+            onApproveAdminRequest={handleApproveAdminRequest}
+            onRejectAdminRequest={handleRejectAdminRequest}
             onShowToast={showToast}
           />
         )}

@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -11,6 +12,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   getDaysInYearMonth,
@@ -21,13 +23,30 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type { MonthlySchedule, MonthStatus, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'mindfree4u2@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAIL = 'mindfree4u@gmail.com';
 const YEAR_MONTH_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+export const VALID_UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export interface FirestoreMonthDoc extends MonthlySchedule {
   ownerUid: string;
   editorUids: string[];
   createdAt?: string;
+}
+
+export interface AdminUserDoc {
+  uid: string;
+  label: string;
+  email?: string;
+  addedByUid: string;
+  createdAt: string;
+}
+
+export interface AdminRequestDoc {
+  uid: string;
+  email: string;
+  label: string;
+  status: 'pending';
+  createdAt: string;
 }
 
 function toIsoString(value: unknown): string {
@@ -75,6 +94,26 @@ function mapSnapshotDoc(id: string, data: Record<string, unknown>): FirestoreMon
   };
 }
 
+function mapAdminUserDoc(id: string, data: Record<string, unknown>): AdminUserDoc {
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : id,
+    label: typeof data.label === 'string' ? data.label : '공동 관리자',
+    email: typeof data.email === 'string' && data.email ? data.email : undefined,
+    addedByUid: typeof data.addedByUid === 'string' ? data.addedByUid : '',
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapAdminRequestDoc(id: string, data: Record<string, unknown>): AdminRequestDoc {
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : id,
+    email: typeof data.email === 'string' ? data.email : '',
+    label: typeof data.label === 'string' ? data.label : '관리자 요청',
+    status: 'pending',
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
 export async function checkIsAdminUser(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   if (user.email === BOOTSTRAP_ADMIN_EMAIL) return true;
@@ -85,6 +124,32 @@ export async function checkIsAdminUser(user: User | null): Promise<boolean> {
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
+}
+
+export function subscribeMyAdminStatus(
+  user: User | null,
+  onStatus: (isAdmin: boolean) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!user || !user.emailVerified) {
+    onStatus(false);
+    return () => {};
+  }
+  if (user.email === BOOTSTRAP_ADMIN_EMAIL) {
+    onStatus(true);
+    return () => {};
+  }
+  const path = `admins/${user.uid}`;
+  return onSnapshot(
+    doc(db, 'admins', user.uid),
+    (snap) => {
+      onStatus(snap.exists());
+    },
+    (error) => {
+      if (onError) onError(error);
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
 }
 
 export function subscribeMonths(
@@ -267,22 +332,231 @@ export async function ensureSeedDecemberInFirestore(uid: string): Promise<void> 
   }
 }
 
+export function subscribeAdmins(
+  user: User | null,
+  isAdmin: boolean,
+  onAdmins: (admins: AdminUserDoc[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!user || !user.emailVerified || !isAdmin) {
+    onAdmins([]);
+    return () => {};
+  }
+
+  const adminsCol = collection(db, 'admins');
+  const q =
+    user.email === BOOTSTRAP_ADMIN_EMAIL
+      ? query(adminsCol, limit(50))
+      : query(adminsCol, where('addedByUid', '==', user.uid), limit(50));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => mapAdminUserDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onAdmins(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      handleFirestoreError(error, OperationType.LIST, 'admins');
+    }
+  );
+}
+
 export async function grantAdminByUid(
   targetUid: string,
   label: string,
-  addedByUid: string
+  addedByUid: string,
+  email?: string
 ): Promise<void> {
   const cleanUid = targetUid.trim().slice(0, 128);
-  const cleanLabel = label.trim().slice(0, 60) || '관리자';
+  if (!VALID_UID_RE.test(cleanUid)) {
+    throw new Error('올바르지 않은 UID 형식입니다. 영문·숫자·하이픈(-)·밑줄(_)만 입력해 주세요.');
+  }
+  const cleanLabel = label.trim().slice(0, 60) || '공동 관리자';
+  const cleanEmail = email?.trim().slice(0, 120);
   const path = `admins/${cleanUid}`;
+  const adminRef = doc(db, 'admins', cleanUid);
+
   try {
-    await setDoc(doc(db, 'admins', cleanUid), {
+    const existingSnap = await getDoc(adminRef);
+    if (existingSnap.exists()) {
+      await updateDoc(adminRef, { label: cleanLabel });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {
       uid: cleanUid,
       label: cleanLabel,
       addedByUid,
+      createdAt: serverTimestamp(),
+    };
+    if (cleanEmail) {
+      payload.email = cleanEmail;
+    }
+    await setDoc(adminRef, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAdminLabelInFirestore(
+  targetUid: string,
+  label: string
+): Promise<void> {
+  const cleanUid = targetUid.trim().slice(0, 128);
+  const cleanLabel = label.trim().slice(0, 60);
+  if (!cleanLabel) {
+    throw new Error('관리자 이름(메모)을 입력해 주세요.');
+  }
+  const path = `admins/${cleanUid}`;
+  try {
+    await updateDoc(doc(db, 'admins', cleanUid), {
+      label: cleanLabel,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminInFirestore(targetUid: string): Promise<void> {
+  const cleanUid = targetUid.trim().slice(0, 128);
+  const path = `admins/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'admins', cleanUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeMyAdminRequest(
+  user: User | null,
+  onRequest: (req: AdminRequestDoc | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!user || !user.emailVerified) {
+    onRequest(null);
+    return () => {};
+  }
+  const path = `adminRequests/${user.uid}`;
+  return onSnapshot(
+    doc(db, 'adminRequests', user.uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onRequest(null);
+        return;
+      }
+      onRequest(mapAdminRequestDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      if (onError) onError(error);
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeAdminRequests(
+  isBootstrapAdmin: boolean,
+  onRequests: (requests: AdminRequestDoc[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!isBootstrapAdmin) {
+    onRequests([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, 'adminRequests'), limit(50)),
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => mapAdminRequestDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onRequests(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      handleFirestoreError(error, OperationType.LIST, 'adminRequests');
+    }
+  );
+}
+
+export async function submitAdminRequest(
+  uid: string,
+  email: string,
+  label: string
+): Promise<void> {
+  const cleanUid = uid.trim().slice(0, 128);
+  const cleanEmail = email.trim().slice(0, 120);
+  const cleanLabel = label.trim().slice(0, 60) || cleanEmail.split('@')[0] || '공동 관리자 요청';
+  if (!cleanEmail || cleanEmail.length < 3) {
+    throw new Error('이메일 정보가 확인되지 않아 권한 요청을 보낼 수 없습니다.');
+  }
+  const path = `adminRequests/${cleanUid}`;
+  try {
+    await setDoc(doc(db, 'adminRequests', cleanUid), {
+      uid: cleanUid,
+      email: cleanEmail,
+      label: cleanLabel,
+      status: 'pending',
       createdAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
+
+export async function cancelAdminRequest(uid: string): Promise<void> {
+  const cleanUid = uid.trim().slice(0, 128);
+  const path = `adminRequests/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'adminRequests', cleanUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function approveAdminRequest(
+  req: AdminRequestDoc,
+  approverUid: string
+): Promise<void> {
+  const cleanUid = req.uid.trim().slice(0, 128);
+  const cleanLabel = req.label.trim().slice(0, 60) || '공동 관리자';
+  const cleanEmail = req.email.trim().slice(0, 120);
+  const adminRef = doc(db, 'admins', cleanUid);
+  const reqRef = doc(db, 'adminRequests', cleanUid);
+  const path = `admins/${cleanUid}`;
+
+  try {
+    const existingSnap = await getDoc(adminRef);
+    const batch = writeBatch(db);
+    if (existingSnap.exists()) {
+      batch.update(adminRef, { label: cleanLabel });
+    } else {
+      const payload: Record<string, unknown> = {
+        uid: cleanUid,
+        label: cleanLabel,
+        addedByUid: approverUid,
+        createdAt: serverTimestamp(),
+      };
+      if (cleanEmail) {
+        payload.email = cleanEmail;
+      }
+      batch.set(adminRef, payload);
+    }
+    batch.delete(reqRef);
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function rejectAdminRequest(targetUid: string): Promise<void> {
+  const cleanUid = targetUid.trim().slice(0, 128);
+  const path = `adminRequests/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'adminRequests', cleanUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+

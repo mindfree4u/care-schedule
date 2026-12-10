@@ -32,12 +32,12 @@ service cloud.firestore {
     }
 
     function isBootstrapAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'mindfree4u2@gmail.com';
+      return isVerifiedUser() && request.auth.token.email == 'mindfree4u@gmail.com';
     }
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'mindfree4u2@gmail.com' ||
+        request.auth.token.email == 'mindfree4u@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -93,15 +93,31 @@ service cloud.firestore {
 
     function isValidAdminUser(data, userId) {
       return data.keys().hasAll(['uid', 'label', 'addedByUid', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'label', 'addedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'label', 'email', 'addedByUid', 'createdAt']) &&
         data.uid == userId &&
         isValidId(data.uid) &&
         data.label is string &&
         data.label.size() >= 1 &&
         data.label.size() <= 60 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
         data.addedByUid is string &&
         data.addedByUid.size() >= 1 &&
         data.addedByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminRequest(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'label', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'label', 'status', 'createdAt']) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 120 &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 60 &&
+        data.status == 'pending' &&
         data.createdAt is timestamp;
     }
 
@@ -137,7 +153,7 @@ service cloud.firestore {
 
     match /admins/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
-      allow list: if false;
+      allow list: if isBootstrapAdmin() || (isVerifiedUser() && existing().addedByUid == request.auth.uid);
 
       allow create: if isVerifiedUser() &&
         isValidId(userId) &&
@@ -153,9 +169,27 @@ service cloud.firestore {
         incoming().addedByUid == existing().addedByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['label']) &&
-        isAdmin();
+        (isBootstrapAdmin() || (isAdmin() && existing().addedByUid == request.auth.uid));
 
-      allow delete: if isValidId(userId) && userId != request.auth.uid && isAdmin();
+      allow delete: if isValidId(userId) &&
+        userId != request.auth.uid &&
+        (isBootstrapAdmin() || (isAdmin() && resource != null && existing().addedByUid == request.auth.uid));
+    }
+
+    match /adminRequests/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isBootstrapAdmin();
+
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        userId == request.auth.uid &&
+        isValidAdminRequest(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
     }
   }
 }

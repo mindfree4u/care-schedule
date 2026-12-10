@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Eraser,
@@ -12,10 +14,12 @@ import {
   LogIn,
   LogOut,
   Paintbrush,
+  Pencil,
   Plus,
   Repeat,
   RotateCcw,
   Save,
+  Send,
   ShieldCheck,
   Trash2,
   Upload,
@@ -23,6 +27,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {
+  BOOTSTRAP_ADMIN_EMAIL,
+  VALID_UID_RE,
+  type AdminRequestDoc,
+  type AdminUserDoc,
+} from '../services/firestoreSchedules.ts';
 import {
   buildShiftRaw,
   formatYearMonthLabel,
@@ -42,10 +52,20 @@ import type {
 } from '../types/schedule.ts';
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 
+function formatShortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+}
+
 interface AdminScheduleViewProps {
   firebaseUser: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  isBootstrapAdmin: boolean;
+  adminsList: AdminUserDoc[];
+  adminRequests: AdminRequestDoc[];
+  myAdminRequest: AdminRequestDoc | null;
   authError?: { code: string; message: string; hostname: string } | null;
   months: MonthSummary[];
   currentSchedule: MonthlySchedule;
@@ -64,7 +84,13 @@ interface AdminScheduleViewProps {
     overwrite?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
   onDeleteMonth: (ym: string) => Promise<{ ok: boolean; error?: string }>;
-  onGrantAdmin: (uid: string, label: string) => Promise<void>;
+  onGrantAdmin: (uid: string, label: string, email?: string) => Promise<void>;
+  onUpdateAdminLabel: (uid: string, label: string) => Promise<void>;
+  onDeleteAdmin: (uid: string) => Promise<void>;
+  onSubmitAdminRequest: (label: string) => Promise<void>;
+  onCancelAdminRequest: () => Promise<void>;
+  onApproveAdminRequest: (req: AdminRequestDoc) => Promise<void>;
+  onRejectAdminRequest: (uid: string) => Promise<void>;
   onShowToast: (msg: string) => void;
 }
 
@@ -79,6 +105,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   firebaseUser,
   authReady,
   isAdmin,
+  isBootstrapAdmin,
+  adminsList,
+  adminRequests,
+  myAdminRequest,
   authError,
   months,
   currentSchedule,
@@ -90,6 +120,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   onCreateMonth,
   onDeleteMonth,
   onGrantAdmin,
+  onUpdateAdminLabel,
+  onDeleteAdmin,
+  onSubmitAdminRequest,
+  onCancelAdminRequest,
+  onApproveAdminRequest,
+  onRejectAdminRequest,
   onShowToast,
 }) => {
   const [draft, setDraft] = useState<MonthlySchedule>(currentSchedule);
@@ -134,9 +170,29 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const [grantUid, setGrantUid] = useState('');
   const [grantLabel, setGrantLabel] = useState('');
+  const [grantEmail, setGrantEmail] = useState('');
   const [granting, setGranting] = useState(false);
 
+  const [requestLabel, setRequestLabel] = useState('');
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [processingReqUid, setProcessingReqUid] = useState<string | null>(null);
+  const [editingAdminUid, setEditingAdminUid] = useState<string | null>(null);
+  const [editingAdminLabel, setEditingAdminLabel] = useState('');
+  const [savingAdminUid, setSavingAdminUid] = useState<string | null>(null);
+  const [confirmDeleteAdminUid, setConfirmDeleteAdminUid] = useState<string | null>(null);
+  const [deletingAdminUid, setDeletingAdminUid] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (firebaseUser?.displayName) {
+      setRequestLabel((prev) => prev || firebaseUser.displayName || '');
+    } else if (firebaseUser?.email) {
+      setRequestLabel((prev) => prev || firebaseUser.email?.split('@')[0] || '');
+    } else {
+      setRequestLabel('');
+    }
+  }, [firebaseUser?.uid, firebaseUser?.displayName, firebaseUser?.email]);
 
   useEffect(() => {
     setDraft(currentSchedule);
@@ -323,15 +379,109 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             )}
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1.5">
+          <div className="space-y-3.5">
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2">
               <p className="font-bold">현재 로그인된 계정에 관리자 권한이 없습니다</p>
               <p className="text-amber-900">이메일: {firebaseUser.email || '알 수 없음'}</p>
-              <p className="text-amber-900 font-mono-num break-all">UID: {firebaseUser.uid}</p>
-              <p className="text-[11px] text-amber-800 pt-1">
-                주 관리자가 관리자 화면의 &lsquo;공동 관리자 추가&rsquo;에 위 UID를 등록하면 편집할 수 있습니다.
-              </p>
+              <div className="flex items-center justify-between gap-2 bg-white/80 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                <span className="text-[11px] text-amber-900 font-mono-num break-all">
+                  UID: {firebaseUser.uid}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(firebaseUser.uid);
+                    onShowToast('내 UID가 복사되었습니다.');
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold transition-colors"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>UID 복사</span>
+                </button>
+              </div>
             </div>
+
+            {!firebaseUser.emailVerified ? (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900">
+                이메일 인증이 완료된 Google 계정만 공동 관리자 권한을 신청할 수 있습니다.
+              </div>
+            ) : myAdminRequest ? (
+              <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold inline-flex items-center gap-1.5 text-indigo-800">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>공동 관리자 권한 승인 대기 중</span>
+                  </span>
+                  <span className="text-[11px] text-indigo-700 tabular-nums">
+                    {formatShortDate(myAdminRequest.createdAt)}
+                  </span>
+                </div>
+                <p className="text-indigo-900">
+                  요청 이름: <strong>{myAdminRequest.label}</strong>
+                </p>
+                <p className="text-[11px] text-indigo-800 leading-relaxed">
+                  주 관리자가 &lsquo;공동 관리자&rsquo; 화면에서 승인하면 별도 입력 없이 자동으로 관리자 화면이 열립니다.
+                </p>
+                <button
+                  type="button"
+                  disabled={submittingRequest}
+                  onClick={async () => {
+                    setSubmittingRequest(true);
+                    try {
+                      await onCancelAdminRequest();
+                    } catch (err) {
+                      onShowToast(err instanceof Error ? err.message : '요청 취소에 실패했습니다.');
+                    } finally {
+                      setSubmittingRequest(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold disabled:opacity-50"
+                >
+                  {submittingRequest ? '처리 중...' : '권한 요청 취소'}
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSubmittingRequest(true);
+                  try {
+                    await onSubmitAdminRequest(
+                      requestLabel.trim() || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || '공동 관리자'
+                    );
+                  } catch (err) {
+                    onShowToast(err instanceof Error ? err.message : '권한 요청에 실패했습니다.');
+                  } finally {
+                    setSubmittingRequest(false);
+                  }
+                }}
+                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+              >
+                <div>
+                  <p className="text-xs font-bold text-slate-900">주 관리자에게 공동 관리자 권한 요청</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                    UID를 따로 전달하지 않아도 아래 버튼으로 권한 승인을 바로 요청할 수 있습니다.
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={requestLabel}
+                  onChange={(e) => setRequestLabel(e.target.value)}
+                  placeholder="이름 또는 직책 (예: 홍길동 부팀장)"
+                  className="w-full min-h-[38px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={submittingRequest}
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{submittingRequest ? '요청 전송 중...' : '공동 관리자 권한 요청 보내기'}</span>
+                </button>
+              </form>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -343,7 +493,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <button
                 type="button"
                 onClick={onGoogleLogin}
-                className="min-h-[42px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                className="min-h-[42px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
               >
                 다른 계정 선택
               </button>
@@ -594,17 +744,56 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const handleGrantAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!grantUid.trim()) return;
+    const trimmedUid = grantUid.trim();
+    if (!trimmedUid) return;
+    if (!VALID_UID_RE.test(trimmedUid)) {
+      onShowToast('올바르지 않은 UID 형식입니다. 영문·숫자·하이픈(-)·밑줄(_)만 입력해 주세요.');
+      return;
+    }
     setGranting(true);
     try {
-      await onGrantAdmin(grantUid.trim(), grantLabel.trim() || '공동 관리자');
+      await onGrantAdmin(
+        trimmedUid,
+        grantLabel.trim() || '공동 관리자',
+        grantEmail.trim() || undefined
+      );
       setGrantUid('');
       setGrantLabel('');
-      setShowAdminAccessModal(false);
+      setGrantEmail('');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : '관리자 등록에 실패했습니다.');
     } finally {
       setGranting(false);
+    }
+  };
+
+  const handleSaveAdminLabel = async (uid: string) => {
+    const clean = editingAdminLabel.trim();
+    if (!clean) {
+      onShowToast('관리자 이름(메모)을 입력해 주세요.');
+      return;
+    }
+    setSavingAdminUid(uid);
+    try {
+      await onUpdateAdminLabel(uid, clean);
+      setEditingAdminUid(null);
+      setEditingAdminLabel('');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '이름 수정에 실패했습니다.');
+    } finally {
+      setSavingAdminUid(null);
+    }
+  };
+
+  const handleConfirmDeleteAdmin = async (uid: string) => {
+    setDeletingAdminUid(uid);
+    try {
+      await onDeleteAdmin(uid);
+      setConfirmDeleteAdminUid(null);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '공동 관리자 삭제에 실패했습니다.');
+    } finally {
+      setDeletingAdminUid(null);
     }
   };
 
@@ -738,11 +927,20 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setShowAdminAccessModal(true)}
-              className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              onClick={() => {
+                setConfirmDeleteAdminUid(null);
+                setEditingAdminUid(null);
+                setShowAdminAccessModal(true);
+              }}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>공동 관리자</span>
+              <span>공동 관리자 ({adminsList.length})</span>
+              {isBootstrapAdmin && adminRequests.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold leading-none tabular-nums">
+                  +{adminRequests.length}
+                </span>
+              )}
             </button>
             {months.length > 1 && (
               <button
@@ -1565,7 +1763,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         </div>
       )}
 
-      {/* Co-Admin Access Modal */}
+      {/* Co-Admin Access Management Modal */}
       {showAdminAccessModal && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
@@ -1573,57 +1771,334 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             if (e.target === e.currentTarget) setShowAdminAccessModal(false);
           }}
         >
-          <form
-            onSubmit={handleGrantAdminSubmit}
-            className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xl"
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="text-sm font-bold text-slate-900">공동 관리자 권한 등록</h3>
+          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 p-5 shadow-xl max-h-[88vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">공동 관리자 관리</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  등록된 공동 관리자 목록을 확인·수정·삭제하고 권한 요청을 승인합니다.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowAdminAccessModal(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500"
+                className="p-2 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              공동 관리자가 Google 로그인 후 표시되는 UID를 입력하면 월별 편성 권한이 부여됩니다.
-            </p>
-            <input
-              type="text"
-              maxLength={128}
-              value={grantUid}
-              onChange={(e) => setGrantUid(e.target.value)}
-              placeholder="대상 사용자 UID"
-              className="w-full min-h-[40px] px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono-num"
-            />
-            <input
-              type="text"
-              maxLength={60}
-              value={grantLabel}
-              onChange={(e) => setGrantLabel(e.target.value)}
-              placeholder="관리자 이름/메모 (예: 부팀장)"
-              className="w-full min-h-[40px] px-3 py-2 border border-slate-200 rounded-xl text-xs"
-            />
-            <div className="flex justify-end gap-2 pt-1">
+
+            <div className="py-4 space-y-5 overflow-y-auto pr-0.5">
+              {/* 1. Pending Requests Section (Bootstrap Admin Only) */}
+              {isBootstrapAdmin && adminRequests.length > 0 && (
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-rose-700 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>승인 대기 중인 권한 요청 ({adminRequests.length}건)</span>
+                    </h4>
+                  </div>
+                  <div className="space-y-2">
+                    {adminRequests.map((req) => {
+                      const busy = processingReqUid === req.uid;
+                      return (
+                        <div
+                          key={req.uid}
+                          className="p-3 rounded-xl border border-rose-200 bg-rose-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-900 truncate">
+                                {req.label}
+                              </span>
+                              <span className="text-[11px] text-slate-500 tabular-nums">
+                                {formatShortDate(req.createdAt)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-700 truncate">{req.email}</p>
+                            <p className="text-[10px] text-slate-500 font-mono-num truncate">
+                              UID: {req.uid}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setProcessingReqUid(req.uid);
+                                try {
+                                  await onApproveAdminRequest(req);
+                                } catch (err) {
+                                  onShowToast(err instanceof Error ? err.message : '승인에 실패했습니다.');
+                                } finally {
+                                  setProcessingReqUid(null);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>승인 및 등록</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setProcessingReqUid(req.uid);
+                                try {
+                                  await onRejectAdminRequest(req.uid);
+                                } catch (err) {
+                                  onShowToast(err instanceof Error ? err.message : '거절에 실패했습니다.');
+                                } finally {
+                                  setProcessingReqUid(null);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold disabled:opacity-50"
+                            >
+                              거절
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* 2. Saved Co-Admins List */}
+              <section className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-800">
+                    등록된 관리자 목록 ({adminsList.length + 1}명)
+                  </h4>
+                  {!isBootstrapAdmin && (
+                    <span className="text-[11px] text-slate-500">내가 등록한 공동 관리자만 표시됩니다</span>
+                  )}
+                </div>
+
+                {/* Primary Bootstrap Admin (locked) */}
+                <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/50 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">주 관리자 (기본)</span>
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                        최고 권한
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5 truncate">{BOOTSTRAP_ADMIN_EMAIL}</p>
+                  </div>
+                  <span className="text-[11px] text-indigo-700 font-semibold inline-flex items-center gap-1 shrink-0">
+                    <Lock className="w-3 h-3" />
+                    <span>삭제 불가</span>
+                  </span>
+                </div>
+
+                {adminsList.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-500">
+                    {isBootstrapAdmin
+                      ? '아직 등록된 공동 관리자가 없습니다. 아래에서 UID로 직접 등록하거나 요청을 승인해 주세요.'
+                      : '내가 직접 등록한 공동 관리자가 없습니다.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {adminsList.map((admin) => {
+                      const isSelf = admin.uid === firebaseUser.uid;
+                      const isEditing = editingAdminUid === admin.uid;
+                      const isConfirmingDelete = confirmDeleteAdminUid === admin.uid;
+                      const busySave = savingAdminUid === admin.uid;
+                      const busyDelete = deletingAdminUid === admin.uid;
+
+                      return (
+                        <div
+                          key={admin.uid}
+                          className="p-3 rounded-xl border border-slate-200 bg-white space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              {isEditing ? (
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    value={editingAdminLabel}
+                                    onChange={(e) => setEditingAdminLabel(e.target.value)}
+                                    className="flex-1 min-h-[32px] px-2.5 py-1 border border-indigo-400 rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    placeholder="관리자 이름/메모"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={busySave}
+                                    onClick={() => handleSaveAdminLabel(admin.uid)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold disabled:opacity-50"
+                                  >
+                                    {busySave ? '저장' : '저장'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingAdminUid(null);
+                                      setEditingAdminLabel('');
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-semibold"
+                                  >
+                                    취소
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-slate-900">
+                                    {admin.label}
+                                  </span>
+                                  {isSelf && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                      내 계정
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] text-slate-400 tabular-nums">
+                                    · {formatShortDate(admin.createdAt)} 등록
+                                  </span>
+                                </div>
+                              )}
+
+                              {admin.email && (
+                                <p className="text-[11px] text-slate-600 truncate">{admin.email}</p>
+                              )}
+
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[11px] text-slate-500 font-mono-num truncate">
+                                  UID: {admin.uid}
+                                </span>
+                                <button
+                                  type="button"
+                                  title="UID 복사"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(admin.uid);
+                                    onShowToast('UID가 복사되었습니다.');
+                                  }}
+                                  className="p-0.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 shrink-0"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {!isEditing && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  title="이름 수정"
+                                  onClick={() => {
+                                    setConfirmDeleteAdminUid(null);
+                                    setEditingAdminUid(admin.uid);
+                                    setEditingAdminLabel(admin.label);
+                                  }}
+                                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                {!isSelf && !isConfirmingDelete && (
+                                  <button
+                                    type="button"
+                                    title="공동 관리자 권한 삭제"
+                                    onClick={() => setConfirmDeleteAdminUid(admin.uid)}
+                                    className="p-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-600"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {isConfirmingDelete && (
+                            <div className="pt-2 border-t border-red-100 flex items-center justify-between gap-2 bg-red-50/70 -mx-3 -mb-3 px-3 py-2 rounded-b-xl">
+                              <span className="text-[11px] font-semibold text-red-800">
+                                &lsquo;{admin.label}&rsquo; 권한을 삭제하시겠습니까?
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteAdminUid(null)}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700"
+                                >
+                                  취소
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyDelete}
+                                  onClick={() => handleConfirmDeleteAdmin(admin.uid)}
+                                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold disabled:opacity-50"
+                                >
+                                  {busyDelete ? '삭제 중...' : '삭제 확인'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* 3. Manual Grant by UID Form */}
+              <section className="pt-3 border-t border-slate-100">
+                <form onSubmit={handleGrantAdminSubmit} className="space-y-2.5">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-800">UID 직접 입력으로 추가</h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                      공동 관리자가 Google 로그인 후 표시되는 UID를 입력하면 즉시 권한이 부여됩니다.
+                    </p>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={128}
+                    value={grantUid}
+                    onChange={(e) => setGrantUid(e.target.value)}
+                    placeholder="대상 사용자 UID (필수)"
+                    className="w-full min-h-[38px] px-3 py-1.5 border border-slate-200 rounded-xl text-xs font-mono-num"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={grantLabel}
+                      onChange={(e) => setGrantLabel(e.target.value)}
+                      placeholder="관리자 이름/메모 (예: 부팀장)"
+                      className="w-full min-h-[38px] px-3 py-1.5 border border-slate-200 rounded-xl text-xs"
+                    />
+                    <input
+                      type="email"
+                      maxLength={120}
+                      value={grantEmail}
+                      onChange={(e) => setGrantEmail(e.target.value)}
+                      placeholder="이메일 메모 (선택)"
+                      className="w-full min-h-[38px] px-3 py-1.5 border border-slate-200 rounded-xl text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={granting || !grantUid.trim()}
+                      className="min-h-[38px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{granting ? '등록 중...' : '새 공동 관리자 등록'}</span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex justify-end shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAdminAccessModal(false)}
-                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+                className="min-h-[40px] px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
               >
-                취소
-              </button>
-              <button
-                type="submit"
-                disabled={granting || !grantUid.trim()}
-                className="min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{granting ? '등록 중...' : '권한 등록'}</span>
+                닫기
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
     </div>
