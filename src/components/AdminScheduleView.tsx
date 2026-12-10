@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,8 +8,8 @@ import {
   Eraser,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
+  LogIn,
   LogOut,
   Paintbrush,
   Plus,
@@ -18,6 +19,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -26,13 +28,11 @@ import {
   formatYearMonthLabel,
   getDaysInYearMonth,
   getMonthWeekdays,
-  normalizeShiftsLength,
   parseShift,
   SHIFT_PRESETS,
   STAFF_GROUPS,
 } from '../data/seedDecember2026.ts';
 import type {
-  AdminAuthStatus,
   MonthlySchedule,
   MonthStatus,
   MonthSummary,
@@ -43,15 +43,16 @@ import type {
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 
 interface AdminScheduleViewProps {
-  isStaticHost: boolean;
-  authStatus: AdminAuthStatus;
-  adminToken: string | null;
+  firebaseUser: User | null;
+  authReady: boolean;
+  isAdmin: boolean;
   months: MonthSummary[];
   currentSchedule: MonthlySchedule;
-  onAuthSuccess: (token: string) => Promise<void>;
-  onEnterLocalAdmin: () => void;
-  onLocalSaveSchedule: (schedule: MonthlySchedule) => MonthlySchedule;
-  onLocalCreateMonth: (params: {
+  onGoogleLogin: () => Promise<void>;
+  onLogout: () => Promise<void>;
+  onSaveSchedule: (schedule: MonthlySchedule, overrideStatus?: MonthStatus) => Promise<void>;
+  onTogglePublish: (yearMonth: string, nextStatus: MonthStatus) => Promise<void>;
+  onCreateMonth: (params: {
     yearMonth: string;
     mode: 'auto' | 'copy' | 'blank' | 'import';
     sourceYearMonth?: string;
@@ -59,11 +60,9 @@ interface AdminScheduleViewProps {
     title?: string;
     staff?: StaffScheduleRow[];
     overwrite?: boolean;
-  }) => { ok: boolean; error?: string; schedule?: MonthlySchedule };
-  onLocalDeleteMonth: (ym: string) => { ok: boolean; error?: string };
-  onLogout: () => void;
-  onSelectMonth: (yearMonth: string) => Promise<void>;
-  onRefreshMonths: (targetYm?: string) => Promise<void>;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteMonth: (ym: string) => Promise<{ ok: boolean; error?: string }>;
+  onGrantAdmin: (uid: string, label: string) => Promise<void>;
   onShowToast: (msg: string) => void;
 }
 
@@ -75,34 +74,25 @@ interface ConflictWarning {
 }
 
 export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
-  isStaticHost,
-  authStatus,
-  adminToken,
+  firebaseUser,
+  authReady,
+  isAdmin,
   months,
   currentSchedule,
-  onAuthSuccess,
-  onEnterLocalAdmin,
-  onLocalSaveSchedule,
-  onLocalCreateMonth,
-  onLocalDeleteMonth,
+  onGoogleLogin,
   onLogout,
-  onSelectMonth,
-  onRefreshMonths,
+  onSaveSchedule,
+  onTogglePublish,
+  onCreateMonth,
+  onDeleteMonth,
+  onGrantAdmin,
   onShowToast,
 }) => {
-  // Auth form states
-  const [passcode, setPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-
-  // Draft editing state (working copy of currentSchedule)
   const [draft, setDraft] = useState<MonthlySchedule>(currentSchedule);
   const [undoStack, setUndoStack] = useState<StaffScheduleRow[][]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Brush / Inspector tool state
   const [editMode, setEditMode] = useState<'brush' | 'inspect'>('brush');
   const [brushCode, setBrushCode] = useState<string>('야');
   const [customBrushCode, setCustomBrushCode] = useState<string>('');
@@ -110,15 +100,13 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [groupFilter, setGroupFilter] = useState<'ALL' | StaffGroup>('ALL');
   const isPaintingRef = useRef(false);
 
-  // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showRosterModal, setShowRosterModal] = useState(false);
   const [showPatternModal, setShowPatternModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showPasscodeModal, setShowPasscodeModal] = useState(false);
+  const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
   const [inspectCell, setInspectCell] = useState<{ staffId: number; day: number } | null>(null);
 
-  // Create month form state
   const [newYear, setNewYear] = useState(() => {
     const [y, m] = currentSchedule.yearMonth.split('-').map(Number);
     return m === 12 ? y + 1 : y;
@@ -132,20 +120,17 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [createStatus, setCreateStatus] = useState<MonthStatus>('draft');
   const [creatingMonth, setCreatingMonth] = useState(false);
 
-  // Pattern fill state
   const [patternStaffId, setPatternStaffId] = useState<number>(currentSchedule.staff[0]?.id ?? 1);
   const [patternText, setPatternText] = useState('8-9, 야, 휴무, 휴무');
   const [patternStartDay, setPatternStartDay] = useState(1);
   const [patternEndDay, setPatternEndDay] = useState(getDaysInYearMonth(currentSchedule.yearMonth));
 
-  // Staff roster add form
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffGroup, setNewStaffGroup] = useState<StaffGroup>('노랑조');
 
-  // Change passcode form
-  const [currPass, setCurrPass] = useState('');
-  const [nextPass, setNextPass] = useState('');
-  const [passMsg, setPassMsg] = useState('');
+  const [grantUid, setGrantUid] = useState('');
+  const [grantLabel, setGrantLabel] = useState('');
+  const [granting, setGranting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -175,7 +160,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     return draft.staff.filter((s) => s.group === groupFilter);
   }, [draft.staff, groupFilter]);
 
-  // Daily headcount summary and conflict checks
   const { dailyTotals, staffMetrics, warnings } = useMemo(() => {
     const totals = weekdays.map(() => ({ working: 0, day: 0, night: 0, unit: 0 }));
     const metrics = new Map<number, { work: number; off: number; night: number }>();
@@ -231,95 +215,39 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     return { dailyTotals: totals, staffMetrics: metrics, warnings: foundWarnings };
   }, [draft.staff, daysInMonth, weekdays]);
 
-  // Auth handlers
-  const handleClaimOrLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    const trimmed = passcode.trim();
-    if (trimmed.length < 4) {
-      setAuthError('비밀번호는 4자 이상 입력해주세요.');
-      return;
-    }
-    if (authStatus.needsSetup && trimmed !== confirmPasscode.trim()) {
-      setAuthError('비밀번호 확인이 일치하지 않습니다.');
-      return;
-    }
-
-    setAuthSubmitting(true);
+  const handleDownloadZip = async (kind: 'source' | 'pages') => {
+    const filename = kind === 'pages' ? 'care-schedule-pages.zip' : 'caregiver-schedule.zip';
     try {
-      const endpoint = authStatus.needsSetup ? '/api/admin/claim' : '/api/admin/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: trimmed }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || '인증에 실패했습니다.');
-        return;
-      }
-      setPasscode('');
-      setConfirmPasscode('');
-      await onAuthSuccess(data.token);
-      onShowToast(authStatus.needsSetup ? '관리자 비밀번호가 설정되었습니다.' : '관리자 모드로 로그인했습니다.');
-    } catch {
-      setAuthError('서버와 통신할 수 없습니다.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleDownloadProjectZip = async () => {
-    try {
-      const res = await fetch('/download/caregiver-schedule.zip');
-      if (!res.ok) {
-        onShowToast('ZIP 파일을 불러올 수 없습니다. AI Studio 상단의 다운로드 아이콘을 이용해 주세요.');
+      const res = await fetch(`/download/${filename}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || contentType.includes('text/html')) {
+        onShowToast('개발 서버 환경에서만 ZIP 직접 다운로드를 지원합니다.');
         return;
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'caregiver-schedule.zip';
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      onShowToast('caregiver-schedule.zip 다운로드를 시작했습니다.');
+      onShowToast(`${filename} 다운로드를 시작했습니다.`);
     } catch {
       onShowToast('다운로드 중 오류가 발생했습니다.');
     }
   };
 
-  if (!authStatus.authenticated || !adminToken) {
-    if (isStaticHost) {
-      return (
-        <div className="max-w-md mx-auto my-6 bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">정적 웹 로컬 편성 모드</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                GitHub Pages 등 정적 호스팅 환경에서는 편성 내용이 현재 브라우저에 저장됩니다.
-              </p>
-            </div>
-          </div>
-          <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3">
-            작성한 월별 근무표는 기기 브라우저에 자동 저장되며, 상단의 <strong>JSON 백업 / 불러오기</strong> 또는 <strong>CSV 다운로드</strong>로 다른 기기와 공유할 수 있습니다.
-          </p>
-          <button
-            type="button"
-            onClick={onEnterLocalAdmin}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold transition-colors"
-          >
-            로컬 관리자 편성 열기
-          </button>
-        </div>
-      );
-    }
+  if (!authReady) {
+    return (
+      <div className="max-w-md mx-auto my-8 bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-500">
+        Firebase 인증 상태를 확인하는 중입니다...
+      </div>
+    );
+  }
 
+  if (!firebaseUser || !isAdmin) {
     return (
       <div className="max-w-md mx-auto my-6 bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
         <div className="flex items-center gap-3">
@@ -327,81 +255,76 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             <Lock className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-slate-900">
-              {authStatus.needsSetup ? '최초 관리자 비밀번호 설정' : '관리자 편성 모드 로그인'}
-            </h2>
+            <h2 className="text-base font-bold text-slate-900">Firebase 관리자 로그인</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {authStatus.needsSetup
-                ? '월별 근무표 생성과 편집을 보호할 비밀번호를 설정하세요.'
-                : '월별 근무표 편성, 인원 관리, 게시 전환을 위해 인증하세요.'}
+              관리자 Google 계정으로 로그인하면 월별 근무표를 생성·편집하고 모든 기기와 실시간 동기화됩니다.
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleClaimOrLogin} className="space-y-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              {authStatus.needsSetup ? '새 관리자 비밀번호 (4자 이상)' : '관리자 비밀번호'}
-            </label>
-            <input
-              type="password"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="비밀번호 입력"
-              autoComplete="current-password"
-              className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
-            />
-          </div>
-
-          {authStatus.needsSetup && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">비밀번호 확인</label>
-              <input
-                type="password"
-                value={confirmPasscode}
-                onChange={(e) => setConfirmPasscode(e.target.value)}
-                placeholder="비밀번호 다시 입력"
-                autoComplete="new-password"
-                className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
-              />
-            </div>
-          )}
-
-          {authError && (
-            <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-              {authError}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={authSubmitting}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold transition-colors"
-          >
-            {authSubmitting
-              ? '처리 중...'
-              : authStatus.needsSetup
-                ? '비밀번호 설정 및 시작'
-                : '관리자 로그인'}
-          </button>
-        </form>
-
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-          <span className="text-xs text-slate-500">GitHub 업로드용 전체 소스</span>
+        {!firebaseUser ? (
           <button
             type="button"
-            onClick={handleDownloadProjectZip}
-            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            onClick={onGoogleLogin}
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>소스 ZIP 받기</span>
+            <LogIn className="w-4 h-4" />
+            <span>Google 계정으로 관리자 로그인</span>
           </button>
+        ) : (
+          <div className="space-y-3">
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1.5">
+              <p className="font-bold">현재 로그인된 계정에 관리자 권한이 없습니다</p>
+              <p className="text-amber-900">이메일: {firebaseUser.email || '알 수 없음'}</p>
+              <p className="text-amber-900 font-mono-num break-all">UID: {firebaseUser.uid}</p>
+              <p className="text-[11px] text-amber-800 pt-1">
+                주 관리자가 관리자 화면의 &lsquo;공동 관리자 추가&rsquo;에 위 UID를 등록하면 편집할 수 있습니다.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onLogout}
+                className="min-h-[42px] px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                로그아웃
+              </button>
+              <button
+                type="button"
+                onClick={onGoogleLogin}
+                className="min-h-[42px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+              >
+                다른 계정 선택
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="pt-3 border-t border-slate-100 space-y-2">
+          <p className="text-xs text-slate-500">GitHub Pages 배포용 다운로드</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleDownloadZip('pages')}
+              className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Pages 빌드 ZIP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadZip('source')}
+              className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>전체 소스 ZIP</span>
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
-  // Push undo snapshot before mutating draft.staff
   const pushUndoAndMutate = (updater: (prev: StaffScheduleRow[]) => StaffScheduleRow[]) => {
     setUndoStack((stack) => [...stack.slice(-19), draft.staff.map((s) => ({ ...s, shifts: [...s.shifts] }))]);
     setDraft((prev) => ({
@@ -439,83 +362,37 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   };
 
   const handleSaveSchedule = async (overrideStatus?: MonthStatus) => {
-    if (isStaticHost) {
-      const saved = onLocalSaveSchedule({
-        ...draft,
-        status: overrideStatus ?? draft.status,
-      });
-      setDraft(saved);
-      setDirty(false);
-      setUndoStack([]);
-      onShowToast(`${formatYearMonthLabel(saved.yearMonth)} 근무표가 브라우저에 저장되었습니다.`);
-      return;
-    }
     setSaving(true);
     try {
-      const payload = {
-        title: draft.title,
-        status: overrideStatus ?? draft.status,
-        notes: draft.notes || '',
-        staff: draft.staff,
-      };
-      const res = await fetch(`/api/months/${encodeURIComponent(draft.yearMonth)}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onShowToast(data.error || '저장에 실패했습니다.');
-        return;
-      }
-      setDraft(data.schedule);
+      await onSaveSchedule(draft, overrideStatus);
       setDirty(false);
       setUndoStack([]);
-      await onRefreshMonths(draft.yearMonth);
-      onShowToast(`${formatYearMonthLabel(draft.yearMonth)} 근무표가 저장되었습니다.`);
-    } catch {
-      onShowToast('네트워크 오류로 저장하지 못했습니다.');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '저장에 실패했습니다.');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleTogglePublish = async () => {
+  const handleTogglePublishClick = async () => {
     const nextStatus: MonthStatus = draft.status === 'published' ? 'draft' : 'published';
-    if (dirty || isStaticHost) {
+    if (dirty) {
       await handleSaveSchedule(nextStatus);
       return;
     }
     try {
-      const res = await fetch(`/api/months/${encodeURIComponent(draft.yearMonth)}/status`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onShowToast(data.error || '상태 변경 실패');
-        return;
-      }
-      setDraft(data.schedule);
-      await onRefreshMonths(draft.yearMonth);
-      onShowToast(nextStatus === 'published' ? '직원들에게 게시되었습니다.' : '작성 중(비공개)으로 전환되었습니다.');
-    } catch {
-      onShowToast('상태를 변경하지 못했습니다.');
+      await onTogglePublish(draft.yearMonth, nextStatus);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '상태를 변경하지 못했습니다.');
     }
   };
 
-  const handleCreateMonth = async (e: React.FormEvent) => {
+  const handleCreateMonthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const ym = `${newYear}-${String(newMonth).padStart(2, '0')}`;
-    if (isStaticHost) {
-      const result = onLocalCreateMonth({
+    setCreatingMonth(true);
+    try {
+      const result = await onCreateMonth({
         yearMonth: ym,
         mode: createMode,
         sourceYearMonth: copySourceYm,
@@ -526,68 +403,23 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         return;
       }
       setShowCreateModal(false);
-      onShowToast(`${formatYearMonthLabel(ym)} 근무표가 생성되었습니다.`);
-      return;
-    }
-    setCreatingMonth(true);
-    try {
-      const res = await fetch('/api/months', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          yearMonth: ym,
-          mode: createMode,
-          sourceYearMonth: copySourceYm,
-          status: createStatus,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onShowToast(data.error || '새 월 생성 실패');
-        return;
-      }
-      setShowCreateModal(false);
-      await onRefreshMonths(ym);
-      await onSelectMonth(ym);
-      onShowToast(`${formatYearMonthLabel(ym)} 근무표가 생성되었습니다.`);
-    } catch {
-      onShowToast('새 월을 생성하지 못했습니다.');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '새 월을 생성하지 못했습니다.');
     } finally {
       setCreatingMonth(false);
     }
   };
 
-  const handleDeleteMonth = async () => {
-    if (isStaticHost) {
-      const result = onLocalDeleteMonth(draft.yearMonth);
+  const handleDeleteMonthConfirm = async () => {
+    try {
+      const result = await onDeleteMonth(draft.yearMonth);
       if (!result.ok) {
         onShowToast(result.error || '삭제하지 못했습니다.');
         return;
       }
       setShowDeleteConfirm(false);
-      onShowToast(`${formatYearMonthLabel(draft.yearMonth)} 근무표가 삭제되었습니다.`);
-      return;
-    }
-    try {
-      const res = await fetch(`/api/months/${encodeURIComponent(draft.yearMonth)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onShowToast(data.error || '삭제하지 못했습니다.');
-        return;
-      }
-      setShowDeleteConfirm(false);
-      const fallbackYm = months.find((m) => m.yearMonth !== draft.yearMonth)?.yearMonth;
-      await onRefreshMonths(fallbackYm);
-      if (fallbackYm) await onSelectMonth(fallbackYm);
-      onShowToast(`${formatYearMonthLabel(draft.yearMonth)} 근무표가 삭제되었습니다.`);
-    } catch {
-      onShowToast('삭제 요청 중 오류가 발생했습니다.');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '삭제 중 오류가 발생했습니다.');
     }
   };
 
@@ -631,8 +463,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const handleAddStaff = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newStaffName.trim();
+    const trimmed = newStaffName.trim().slice(0, 40);
     if (!trimmed) return;
+    if (draft.staff.length >= 100) {
+      onShowToast('월별 최대 100명까지 등록할 수 있습니다.');
+      return;
+    }
     const maxId = draft.staff.reduce((max, s) => Math.max(max, s.id), 0);
     const nextId = maxId + 1;
     pushUndoAndMutate((rows) => [
@@ -650,7 +486,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const handleUpdateStaffMeta = (staffId: number, name: string, group: StaffGroup) => {
     pushUndoAndMutate((rows) =>
-      rows.map((r) => (r.id === staffId ? { ...r, name, group } : r))
+      rows.map((r) => (r.id === staffId ? { ...r, name: name.slice(0, 40), group } : r))
     );
   };
 
@@ -709,77 +545,35 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         onShowToast('올바른 근무표 JSON 파일이 아닙니다.');
         return;
       }
-      if (isStaticHost) {
-        const result = onLocalCreateMonth({
-          yearMonth: parsed.yearMonth,
-          title: parsed.title,
-          status: parsed.status || 'draft',
-          mode: 'import',
-          overwrite: true,
-          staff: parsed.staff,
-        });
-        if (!result.ok) {
-          onShowToast(result.error || '가져오기에 실패했습니다.');
-          return;
-        }
-        onShowToast(`${formatYearMonthLabel(parsed.yearMonth)} 근무표를 가져왔습니다.`);
-        return;
-      }
-      const res = await fetch('/api/months', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          yearMonth: parsed.yearMonth,
-          title: parsed.title,
-          status: parsed.status || 'draft',
-          mode: 'import',
-          overwrite: true,
-          staff: parsed.staff,
-        }),
+      const result = await onCreateMonth({
+        yearMonth: parsed.yearMonth,
+        title: parsed.title,
+        status: parsed.status || 'draft',
+        mode: 'import',
+        overwrite: true,
+        staff: parsed.staff,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        onShowToast(data.error || '가져오기에 실패했습니다.');
-        return;
+      if (!result.ok) {
+        onShowToast(result.error || '가져오기에 실패했습니다.');
       }
-      await onRefreshMonths(parsed.yearMonth);
-      await onSelectMonth(parsed.yearMonth);
-      onShowToast(`${formatYearMonthLabel(parsed.yearMonth)} 근무표를 가져왔습니다.`);
     } catch {
       onShowToast('JSON 파일을 읽는 중 오류가 발생했습니다.');
     }
   };
 
-  const handleChangePasscode = async (e: React.FormEvent) => {
+  const handleGrantAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPassMsg('');
-    if (nextPass.trim().length < 4) {
-      setPassMsg('새 비밀번호는 4자 이상이어야 합니다.');
-      return;
-    }
+    if (!grantUid.trim()) return;
+    setGranting(true);
     try {
-      const res = await fetch('/api/admin/change-passcode', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ currentPasscode: currPass, newPasscode: nextPass }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setPassMsg(data.error || '변경 실패');
-        return;
-      }
-      setCurrPass('');
-      setNextPass('');
-      setShowPasscodeModal(false);
-      onShowToast('관리자 비밀번호가 변경되었습니다.');
-    } catch {
-      setPassMsg('네트워크 오류가 발생했습니다.');
+      await onGrantAdmin(grantUid.trim(), grantLabel.trim() || '공동 관리자');
+      setGrantUid('');
+      setGrantLabel('');
+      setShowAdminAccessModal(false);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '관리자 등록에 실패했습니다.');
+    } finally {
+      setGranting(false);
     }
   };
 
@@ -787,7 +581,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Admin Header & Month Actions */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -813,7 +606,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                인원 {draft.staff.length}명 · {daysInMonth}일 · 주의 알림 {warnings.length}건
+                {firebaseUser.email} · 인원 {draft.staff.length}명 · {daysInMonth}일 · 주의 알림 {warnings.length}건
               </p>
             </div>
           </div>
@@ -829,7 +622,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleTogglePublish}
+              onClick={handleTogglePublishClick}
               className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                 draft.status === 'published'
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -851,7 +644,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           </div>
         </div>
 
-        {/* Secondary admin actions row */}
         <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -903,16 +695,22 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <Upload className="w-3.5 h-3.5" />
               <span>JSON 불러오기</span>
             </button>
-            {!isStaticHost && (
-              <button
-                type="button"
-                onClick={handleDownloadProjectZip}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>소스 ZIP 받기</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => handleDownloadZip('pages')}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Pages 빌드 ZIP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadZip('source')}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>전체 소스 ZIP</span>
+            </button>
             <input
               ref={fileInputRef}
               type="file"
@@ -923,6 +721,14 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAdminAccessModal(true)}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>공동 관리자</span>
+            </button>
             {months.length > 1 && (
               <button
                 type="button"
@@ -931,16 +737,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>월 삭제</span>
-              </button>
-            )}
-            {!authStatus.envManaged && (
-              <button
-                type="button"
-                onClick={() => setShowPasscodeModal(true)}
-                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>비밀번호</span>
               </button>
             )}
             <button
@@ -955,7 +751,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         </div>
       </div>
 
-      {/* Shift Brush Palette & Edit Mode Bar */}
+      {/* Shift Brush Palette */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1033,21 +829,19 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 );
               })}
 
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={customBrushCode}
-                  onFocus={() => setBrushCode('__CUSTOM__')}
-                  onChange={(e) => {
-                    setBrushCode('__CUSTOM__');
-                    setCustomBrushCode(e.target.value);
-                  }}
-                  placeholder="직접 입력 (예: 6-7)"
-                  className={`min-h-[36px] w-32 px-2.5 py-1 rounded-lg text-xs border focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                    brushCode === '__CUSTOM__' ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-200 bg-white'
-                  }`}
-                />
-              </div>
+              <input
+                type="text"
+                value={customBrushCode}
+                onFocus={() => setBrushCode('__CUSTOM__')}
+                onChange={(e) => {
+                  setBrushCode('__CUSTOM__');
+                  setCustomBrushCode(e.target.value.slice(0, 16));
+                }}
+                placeholder="직접 입력 (예: 6-7)"
+                className={`min-h-[36px] w-32 px-2.5 py-1 rounded-lg text-xs border focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                  brushCode === '__CUSTOM__' ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-200 bg-white'
+                }`}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1092,7 +886,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         )}
       </div>
 
-      {/* Warnings Bar (non-blocking helpful balance hints) */}
       {warnings.length > 0 && (
         <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
           <div className="flex items-center gap-2 font-semibold">
@@ -1109,7 +902,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         </div>
       )}
 
-      {/* Editable Monthly Matrix Table */}
+      {/* Editable Matrix Table */}
       <div className="bg-white rounded-2xl border border-slate-300 overflow-hidden select-none">
         <div className="matrix-scroll overflow-auto max-h-[68vh] relative">
           <table className="border-collapse text-xs whitespace-nowrap w-full tabular-nums">
@@ -1254,7 +1047,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 );
               })}
 
-              {/* Daily coverage footer row */}
               <tr className="bg-slate-100 font-bold text-slate-700 sticky bottom-0 z-10">
                 <td colSpan={2} className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow">
                   일별 출근(야간)
@@ -1283,7 +1075,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           }}
         >
           <form
-            onSubmit={handleCreateMonth}
+            onSubmit={handleCreateMonthSubmit}
             className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
@@ -1576,6 +1368,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             <form onSubmit={handleAddStaff} className="py-3 border-b border-slate-100 flex flex-wrap gap-2">
               <input
                 type="text"
+                maxLength={40}
                 value={newStaffName}
                 onChange={(e) => setNewStaffName(e.target.value)}
                 placeholder="새 근무자 이름 (예: 홍길동(0))"
@@ -1608,6 +1401,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   </span>
                   <input
                     type="text"
+                    maxLength={40}
                     value={s.name}
                     onChange={(e) => handleUpdateStaffMeta(s.id, e.target.value, s.group)}
                     className="flex-1 min-h-[36px] px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
@@ -1734,7 +1528,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               {formatYearMonthLabel(draft.yearMonth)} 근무표 삭제
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              이 월의 모든 편성 데이터가 삭제되며 되돌릴 수 없습니다. 계속하시겠습니까?
+              이 월의 모든 편성 데이터가 Firestore에서 삭제되며 되돌릴 수 없습니다. 계속하시겠습니까?
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1746,7 +1540,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleDeleteMonth}
+                onClick={handleDeleteMonthConfirm}
                 className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
               >
                 삭제 확인
@@ -1756,57 +1550,62 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         </div>
       )}
 
-      {/* Change Admin Passcode Modal */}
-      {showPasscodeModal && (
+      {/* Co-Admin Access Modal */}
+      {showAdminAccessModal && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setShowPasscodeModal(false);
+            if (e.target === e.currentTarget) setShowAdminAccessModal(false);
           }}
         >
           <form
-            onSubmit={handleChangePasscode}
+            onSubmit={handleGrantAdminSubmit}
             className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xl"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="text-sm font-bold text-slate-900">관리자 비밀번호 변경</h3>
+              <h3 className="text-sm font-bold text-slate-900">공동 관리자 권한 등록</h3>
               <button
                 type="button"
-                onClick={() => setShowPasscodeModal(false)}
+                onClick={() => setShowAdminAccessModal(false)}
                 className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              공동 관리자가 Google 로그인 후 표시되는 UID를 입력하면 월별 편성 권한이 부여됩니다.
+            </p>
             <input
-              type="password"
-              value={currPass}
-              onChange={(e) => setCurrPass(e.target.value)}
-              placeholder="현재 비밀번호"
-              className="w-full min-h-[40px] px-3 py-2 border border-slate-200 rounded-xl text-xs"
+              type="text"
+              maxLength={128}
+              value={grantUid}
+              onChange={(e) => setGrantUid(e.target.value)}
+              placeholder="대상 사용자 UID"
+              className="w-full min-h-[40px] px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono-num"
             />
             <input
-              type="password"
-              value={nextPass}
-              onChange={(e) => setNextPass(e.target.value)}
-              placeholder="새 비밀번호 (4자 이상)"
+              type="text"
+              maxLength={60}
+              value={grantLabel}
+              onChange={(e) => setGrantLabel(e.target.value)}
+              placeholder="관리자 이름/메모 (예: 부팀장)"
               className="w-full min-h-[40px] px-3 py-2 border border-slate-200 rounded-xl text-xs"
             />
-            {passMsg && <p className="text-xs text-red-600 font-semibold">{passMsg}</p>}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowPasscodeModal(false)}
+                onClick={() => setShowAdminAccessModal(false)}
                 className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
               >
                 취소
               </button>
               <button
                 type="submit"
-                className="min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                disabled={granting || !grantUid.trim()}
+                className="min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>변경하기</span>
+                <span>{granting ? '등록 중...' : '권한 등록'}</span>
               </button>
             </div>
           </form>

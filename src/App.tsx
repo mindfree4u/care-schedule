@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   CalendarCheck,
   CalendarDays,
@@ -7,7 +8,7 @@ import {
   ShieldCheck,
   Star,
   TableProperties,
-  User,
+  User as UserIcon,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -23,9 +24,20 @@ import {
   normalizeShiftsLength,
   SEED_DECEMBER_2026,
 } from './data/seedDecember2026.ts';
+import { auth, googleProvider } from './firebase.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
+import {
+  checkIsAdminUser,
+  createMonthInFirestore,
+  deleteMonthInFirestore,
+  ensureSeedDecemberInFirestore,
+  type FirestoreMonthDoc,
+  grantAdminByUid,
+  subscribeMonths,
+  toggleMonthStatusInFirestore,
+  updateMonthInFirestore,
+} from './services/firestoreSchedules.ts';
 import type {
-  AdminAuthStatus,
   MonthlySchedule,
   MonthStatus,
   MonthSummary,
@@ -60,55 +72,25 @@ function writeCachedSchedulesMap(map: Record<string, MonthlySchedule>): void {
   }
 }
 
-function writeCachedSchedule(schedule: MonthlySchedule): void {
-  const existing = readCachedSchedules();
-  existing[schedule.yearMonth] = schedule;
-  writeCachedSchedulesMap(existing);
-}
-
-function summarizeCache(cache: Record<string, MonthlySchedule>): MonthSummary[] {
-  return Object.values(cache)
-    .sort((a, b) => b.yearMonth.localeCompare(a.yearMonth))
-    .map((m) => ({
-      yearMonth: m.yearMonth,
-      title: m.title,
-      status: m.status,
-      staffCount: m.staff.length,
-      daysInMonth: getDaysInYearMonth(m.yearMonth),
-      updatedAt: m.updatedAt,
-    }));
-}
-
 export default function App() {
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const [activeTab, setActiveTab] = useState<AppTab>('personal');
-  const [isStaticHost, setIsStaticHost] = useState(false);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [authStatus, setAuthStatus] = useState<AdminAuthStatus>({
-    configured: false,
-    needsSetup: true,
-    envManaged: false,
-    authenticated: false,
-  });
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
 
-  const [months, setMonths] = useState<MonthSummary[]>([
-    {
-      yearMonth: SEED_DECEMBER_2026.yearMonth,
-      title: SEED_DECEMBER_2026.title,
-      status: SEED_DECEMBER_2026.status,
-      staffCount: SEED_DECEMBER_2026.staff.length,
-      daysInMonth: 31,
-      updatedAt: SEED_DECEMBER_2026.updatedAt,
-    },
-  ]);
+  const [monthsMap, setMonthsMap] = useState<Record<string, FirestoreMonthDoc>>(() => {
+    const cached = readCachedSchedules();
+    const result: Record<string, FirestoreMonthDoc> = {};
+    Object.entries(cached).forEach(([ym, m]) => {
+      result[ym] = { ...m, ownerUid: '', editorUids: [] };
+    });
+    return result;
+  });
 
   const [selectedYearMonth, setSelectedYearMonth] = useState<string>(SEED_DECEMBER_2026.yearMonth);
-  const [currentSchedule, setCurrentSchedule] = useState<MonthlySchedule>(() => {
-    const cache = readCachedSchedules();
-    return cache[SEED_DECEMBER_2026.yearMonth] || SEED_DECEMBER_2026;
-  });
 
   const [favoriteStaffId, setFavoriteStaffId] = useState<number | null>(() => {
     try {
@@ -149,144 +131,128 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
-  const authHeaders = useMemo(() => {
-    return adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined;
-  }, [adminToken]);
-
-  const refreshAuthStatus = useCallback(async (tokenOverride?: string | null) => {
-    try {
-      const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
-      const res = await fetch('/api/admin/status', {
-        headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-      });
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || !contentType.includes('application/json')) {
-        setIsStaticHost(true);
-        return;
-      }
-      setIsStaticHost(false);
-      const data = (await res.json()) as AdminAuthStatus;
-      setAuthStatus(data);
-      if (!data.authenticated && tok) {
-        setAdminToken(null);
-      }
-    } catch {
-      setIsStaticHost(true);
-    }
-  }, [adminToken]);
-
-  const fetchMonthSchedule = useCallback(
-    async (ym: string, tokenOverride?: string | null) => {
-      if (!isStaticHost) {
-        try {
-          const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
-          const res = await fetch(`/api/months/${encodeURIComponent(ym)}`, {
-            headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-          });
-          const contentType = res.headers.get('content-type') || '';
-          if (res.ok && contentType.includes('application/json')) {
-            const data = (await res.json()) as { schedule: MonthlySchedule };
-            setCurrentSchedule(data.schedule);
-            setSelectedYearMonth(data.schedule.yearMonth);
-            writeCachedSchedule(data.schedule);
-            const maxDays = getDaysInYearMonth(data.schedule.yearMonth);
-            setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
-            return;
-          }
-        } catch {
-          // fallback to cache
-        }
-      }
-      const cache = readCachedSchedules();
-      if (cache[ym]) {
-        setCurrentSchedule(cache[ym]);
-        setSelectedYearMonth(ym);
-        const maxDays = getDaysInYearMonth(ym);
-        setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
-      }
-    },
-    [adminToken, isStaticHost]
-  );
-
-  const refreshMonths = useCallback(
-    async (preferYm?: string, tokenOverride?: string | null) => {
-      if (!isStaticHost) {
-        try {
-          const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
-          const res = await fetch('/api/months', {
-            headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
-          });
-          const contentType = res.headers.get('content-type') || '';
-          if (res.ok && contentType.includes('application/json')) {
-            const data = (await res.json()) as { months: MonthSummary[] };
-            if (Array.isArray(data.months) && data.months.length > 0) {
-              setMonths(data.months);
-              const targetYm =
-                preferYm && data.months.some((m) => m.yearMonth === preferYm)
-                  ? preferYm
-                  : data.months.some((m) => m.yearMonth === selectedYearMonth)
-                    ? selectedYearMonth
-                    : data.months[0].yearMonth;
-              await fetchMonthSchedule(targetYm, tok);
-              return;
-            }
-          }
-        } catch {
-          // fallback to cache
-        }
-      }
-      const cache = readCachedSchedules();
-      const cachedList = summarizeCache(cache);
-      if (cachedList.length > 0) {
-        setMonths(cachedList);
-        const targetYm =
-          preferYm && cache[preferYm]
-            ? preferYm
-            : cache[selectedYearMonth]
-              ? selectedYearMonth
-              : cachedList[0].yearMonth;
-        setCurrentSchedule(cache[targetYm]);
-        setSelectedYearMonth(targetYm);
-      }
-    },
-    [adminToken, fetchMonthSchedule, isStaticHost, selectedYearMonth]
-  );
-
+  // Listen to Firebase Auth state
   useEffect(() => {
-    refreshAuthStatus();
-    refreshMonths();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        try {
+          const adminFlag = await checkIsAdminUser(user);
+          setIsAdmin(adminFlag);
+          if (adminFlag) {
+            await ensureSeedDecemberInFirestore(user.uid);
+          }
+        } catch {
+          setIsAdmin(false);
+        }
+      } else {
+        setIsAdmin(false);
+      }
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
   }, []);
 
-  const handleAuthSuccess = async (token: string) => {
-    setAdminToken(token);
-    await refreshAuthStatus(token);
-    await refreshMonths(selectedYearMonth, token);
+  // Real-time Firestore listener (only after auth state is ready)
+  useEffect(() => {
+    if (!authReady) return;
+    const unsubscribe = subscribeMonths(
+      firebaseUser,
+      isAdmin,
+      (docs) => {
+        if (docs.length === 0) return;
+        const nextMap: Record<string, FirestoreMonthDoc> = {};
+        const cacheMap: Record<string, MonthlySchedule> = {};
+        docs.forEach((d) => {
+          nextMap[d.yearMonth] = d;
+          cacheMap[d.yearMonth] = {
+            yearMonth: d.yearMonth,
+            title: d.title,
+            status: d.status,
+            notes: d.notes,
+            staff: d.staff,
+            updatedAt: d.updatedAt,
+          };
+        });
+        setMonthsMap(nextMap);
+        writeCachedSchedulesMap(cacheMap);
+        setSelectedYearMonth((prev) => (nextMap[prev] ? prev : docs[0].yearMonth));
+      },
+      () => {
+        // Error already logged and surfaced via ErrorBoundary / handleFirestoreError
+      }
+    );
+    return () => unsubscribe();
+  }, [authReady, firebaseUser, isAdmin]);
+
+  const months: MonthSummary[] = useMemo(() => {
+    return Object.values(monthsMap)
+      .sort((a, b) => b.yearMonth.localeCompare(a.yearMonth))
+      .map((m) => ({
+        yearMonth: m.yearMonth,
+        title: m.title,
+        status: m.status,
+        staffCount: m.staff.length,
+        daysInMonth: getDaysInYearMonth(m.yearMonth),
+        updatedAt: m.updatedAt,
+      }));
+  }, [monthsMap]);
+
+  const currentSchedule: FirestoreMonthDoc = useMemo(() => {
+    return (
+      monthsMap[selectedYearMonth] ||
+      Object.values(monthsMap)[0] || { ...SEED_DECEMBER_2026, ownerUid: '', editorUids: [] }
+    );
+  }, [monthsMap, selectedYearMonth]);
+
+  const handleSelectMonth = (ym: string) => {
+    setSelectedYearMonth(ym);
+    const maxDays = getDaysInYearMonth(ym);
+    setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
   };
 
-  const handleLogout = () => {
-    setAdminToken(null);
-    setAuthStatus((prev) => ({ ...prev, authenticated: false }));
-    refreshMonths(undefined, null);
-    showToast('관리자 모드에서 로그아웃했습니다.');
+  const handleGoogleLogin = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Google 계정으로 로그인했습니다.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '로그인에 실패했습니다.';
+      showToast(msg.includes('popup-closed') ? '로그인이 취소되었습니다.' : 'Google 로그인에 실패했습니다.');
+    }
   };
 
-  const handleEnterLocalAdmin = () => {
-    setAdminToken('local-static-session');
-    setAuthStatus((prev) => ({ ...prev, authenticated: true }));
-    showToast('브라우저 로컬 편성 모드가 열렸습니다.');
+  const handleGoogleLogout = async () => {
+    await signOut(auth);
+    showToast('관리자 계정에서 로그아웃했습니다.');
   };
 
-  const handleLocalSaveSchedule = (schedule: MonthlySchedule): MonthlySchedule => {
-    const saved: MonthlySchedule = { ...schedule, updatedAt: new Date().toISOString() };
-    writeCachedSchedule(saved);
-    const cache = readCachedSchedules();
-    setMonths(summarizeCache(cache));
-    setCurrentSchedule(saved);
-    return saved;
+  const handleSaveScheduleToFirestore = async (schedule: MonthlySchedule, overrideStatus?: MonthStatus) => {
+    if (!firebaseUser || !isAdmin) return;
+    const existing = monthsMap[schedule.yearMonth];
+    const nextSchedule: MonthlySchedule = {
+      ...schedule,
+      status: overrideStatus ?? schedule.status,
+    };
+    if (!existing || !existing.ownerUid) {
+      await createMonthInFirestore(nextSchedule, firebaseUser.uid);
+    } else {
+      await updateMonthInFirestore(nextSchedule, firebaseUser.uid, existing.editorUids);
+    }
+    showToast(`${formatYearMonthLabel(schedule.yearMonth)} 근무표가 Firebase에 저장되었습니다.`);
   };
 
-  const handleLocalCreateMonth = (params: {
+  const handleTogglePublishInFirestore = async (yearMonth: string, nextStatus: MonthStatus) => {
+    if (!firebaseUser || !isAdmin) return;
+    const existing = monthsMap[yearMonth];
+    if (!existing || !existing.ownerUid) {
+      await createMonthInFirestore({ ...currentSchedule, status: nextStatus }, firebaseUser.uid);
+    } else {
+      await toggleMonthStatusInFirestore(yearMonth, nextStatus);
+    }
+    showToast(nextStatus === 'published' ? '직원들에게 게시되었습니다.' : '작성 중(비공개)으로 전환되었습니다.');
+  };
+
+  const handleCreateMonthInFirestore = async (params: {
     yearMonth: string;
     mode: 'auto' | 'copy' | 'blank' | 'import';
     sourceYearMonth?: string;
@@ -294,16 +260,16 @@ export default function App() {
     title?: string;
     staff?: StaffScheduleRow[];
     overwrite?: boolean;
-  }): { ok: boolean; error?: string; schedule?: MonthlySchedule } => {
-    const cache = readCachedSchedules();
-    if (cache[params.yearMonth] && !params.overwrite) {
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!firebaseUser || !isAdmin) {
+      return { ok: false, error: '관리자 로그인이 필요합니다.' };
+    }
+    if (monthsMap[params.yearMonth] && !params.overwrite) {
       return { ok: false, error: `${formatYearMonthLabel(params.yearMonth)} 근무표가 이미 존재합니다.` };
     }
     const daysInMonth = getDaysInYearMonth(params.yearMonth);
-    const allKeys = Object.keys(cache).sort().reverse();
     const source =
-      (params.sourceYearMonth && cache[params.sourceYearMonth]) ||
-      (allKeys.length > 0 ? cache[allKeys[0]] : SEED_DECEMBER_2026);
+      (params.sourceYearMonth && monthsMap[params.sourceYearMonth]) || currentSchedule || SEED_DECEMBER_2026;
 
     let staffRows: StaffScheduleRow[];
     if (params.mode === 'import' && params.staff) {
@@ -335,33 +301,31 @@ export default function App() {
       updatedAt: new Date().toISOString(),
       staff: staffRows,
     };
-    cache[params.yearMonth] = created;
-    writeCachedSchedulesMap(cache);
-    setMonths(summarizeCache(cache));
-    setCurrentSchedule(created);
-    setSelectedYearMonth(created.yearMonth);
-    return { ok: true, schedule: created };
-  };
 
-  const handleLocalDeleteMonth = (ym: string): { ok: boolean; error?: string } => {
-    const cache = readCachedSchedules();
-    if (Object.keys(cache).length <= 1) {
-      return { ok: false, error: '최소 1개 이상의 월별 근무표가 유지되어야 합니다.' };
-    }
-    delete cache[ym];
-    writeCachedSchedulesMap(cache);
-    const nextList = summarizeCache(cache);
-    setMonths(nextList);
-    if (nextList[0]) {
-      setCurrentSchedule(cache[nextList[0].yearMonth]);
-      setSelectedYearMonth(nextList[0].yearMonth);
-    }
+    await createMonthInFirestore(created, firebaseUser.uid);
+    setSelectedYearMonth(params.yearMonth);
+    showToast(`${formatYearMonthLabel(params.yearMonth)} 근무표가 생성되었습니다.`);
     return { ok: true };
   };
 
-  const handleSelectMonth = async (ym: string) => {
-    setSelectedYearMonth(ym);
-    await fetchMonthSchedule(ym);
+  const handleDeleteMonthInFirestore = async (ym: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!firebaseUser || !isAdmin) {
+      return { ok: false, error: '관리자 로그인이 필요합니다.' };
+    }
+    if (months.length <= 1) {
+      return { ok: false, error: '최소 1개 이상의 월별 근무표가 유지되어야 합니다.' };
+    }
+    await deleteMonthInFirestore(ym);
+    const fallback = months.find((m) => m.yearMonth !== ym);
+    if (fallback) setSelectedYearMonth(fallback.yearMonth);
+    showToast(`${formatYearMonthLabel(ym)} 근무표가 삭제되었습니다.`);
+    return { ok: true };
+  };
+
+  const handleGrantAdmin = async (uid: string, label: string) => {
+    if (!firebaseUser || !isAdmin) return;
+    await grantAdminByUid(uid, label, firebaseUser.uid);
+    showToast('관리자 권한이 등록되었습니다.');
   };
 
   const handleToggleFavorite = (staffId: number) => {
@@ -405,7 +369,6 @@ export default function App() {
     setShowIOSGuide(true);
   };
 
-  // Highlight today's day only when viewing the matching year-month
   const highlightDay = useMemo(() => {
     const now = new Date();
     const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -419,15 +382,12 @@ export default function App() {
     [currentSchedule.staff, favoriteStaffId]
   );
 
-  const navItems: Array<{ id: AppTab; label: string; icon: typeof User }> = [
-    { id: 'personal', label: '개인별', icon: User },
+  const navItems: Array<{ id: AppTab; label: string; icon: typeof UserIcon }> = [
+    { id: 'personal', label: '개인별', icon: UserIcon },
     { id: 'daily', label: '날짜별', icon: CalendarDays },
     { id: 'matrix', label: '전체 표', icon: TableProperties },
     { id: 'admin', label: '관리자 편성', icon: ShieldCheck },
   ];
-
-  // Ensure authHeaders reference isn't flagged unused
-  void authHeaders;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -443,10 +403,9 @@ export default function App() {
             </span>
           </div>
 
-          {/* Month selector */}
           <div className="flex items-center gap-2 min-w-0">
             <select
-              value={selectedYearMonth}
+              value={currentSchedule.yearMonth}
               onChange={(e) => handleSelectMonth(e.target.value)}
               aria-label="월별 근무표 선택"
               className="min-h-[38px] px-2.5 py-1 bg-slate-100 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums"
@@ -483,7 +442,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Navigation tabs */}
         <div className="max-w-7xl mx-auto px-3 sm:px-6 pb-2">
           <nav className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
             {navItems.map((item) => {
@@ -509,7 +467,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 pb-16">
         {activeTab === 'personal' && (
           <PersonalView
@@ -551,25 +508,23 @@ export default function App() {
 
         {activeTab === 'admin' && (
           <AdminScheduleView
-            isStaticHost={isStaticHost}
-            authStatus={authStatus}
-            adminToken={adminToken}
+            firebaseUser={firebaseUser}
+            authReady={authReady}
+            isAdmin={isAdmin}
             months={months}
             currentSchedule={currentSchedule}
-            onAuthSuccess={handleAuthSuccess}
-            onEnterLocalAdmin={handleEnterLocalAdmin}
-            onLocalSaveSchedule={handleLocalSaveSchedule}
-            onLocalCreateMonth={handleLocalCreateMonth}
-            onLocalDeleteMonth={handleLocalDeleteMonth}
-            onLogout={handleLogout}
-            onSelectMonth={handleSelectMonth}
-            onRefreshMonths={(targetYm) => refreshMonths(targetYm)}
+            onGoogleLogin={handleGoogleLogin}
+            onLogout={handleGoogleLogout}
+            onSaveSchedule={handleSaveScheduleToFirestore}
+            onTogglePublish={handleTogglePublishInFirestore}
+            onCreateMonth={handleCreateMonthInFirestore}
+            onDeleteMonth={handleDeleteMonthInFirestore}
+            onGrantAdmin={handleGrantAdmin}
             onShowToast={showToast}
           />
         )}
       </main>
 
-      {/* Offline Indicator */}
       {!isOnline && (
         <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-lg">
           <WifiOff className="w-3.5 h-3.5" />
@@ -577,7 +532,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Toast Message */}
       {toastMessage && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2 whitespace-nowrap">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -585,7 +539,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Day Detail Modal */}
       {detailModal && (
         <DayDetailModal
           schedule={currentSchedule}
@@ -599,7 +552,6 @@ export default function App() {
         />
       )}
 
-      {/* iOS / Browser Install Guide Modal */}
       {showIOSGuide && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 flex items-end sm:items-center justify-center p-0 sm:p-4"

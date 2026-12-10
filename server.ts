@@ -484,6 +484,17 @@ async function startServer() {
     res.download(zipPath, 'caregiver-schedule.zip');
   });
 
+  // Serve pre-built static GitHub Pages bundle zip (ready for Deploy from branch / root)
+  app.get('/download/care-schedule-pages.zip', (_req: Request, res: Response) => {
+    const exportsDir = path.resolve(process.cwd(), 'exports');
+    const zipPath = path.join(exportsDir, 'care-schedule-pages.zip');
+    if (!zipPath.startsWith(exportsDir + path.sep) || !fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'GitHub Pages 빌드 ZIP 파일이 준비되지 않았습니다.' });
+      return;
+    }
+    res.download(zipPath, 'care-schedule-pages.zip');
+  });
+
   // Mount Vite in development, or serve static dist in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

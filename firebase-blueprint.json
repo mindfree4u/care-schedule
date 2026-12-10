@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "MonthlySchedule": {
+      "title": "MonthlySchedule",
+      "description": "Monthly work shift schedule document keyed by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "yearMonth": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Year and month identifier in YYYY-MM format."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display title of the monthly schedule."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "draft"],
+          "description": "Publication visibility status."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional schedule summary notes."
+        },
+        "staff": {
+          "type": "array",
+          "description": "Ordered list of staff schedule rows for the month (1 to 100 staff)."
+        },
+        "editorUids": {
+          "type": "array",
+          "description": "Bounded list of admin UIDs permitted to list draft schedules."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who created the schedule."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the monthly schedule was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the monthly schedule was last updated."
+        }
+      },
+      "required": ["yearMonth", "title", "status", "staff", "editorUids", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registered administrator record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display label for the administrator."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who granted access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "label", "addedByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/months/{yearMonth}": {
+      "schema": { "$ref": "#/entities/MonthlySchedule" },
+      "description": "Monthly work schedules readable when published and writable only by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin UID registry isolated from public queries."
+    }
+  }
+}
