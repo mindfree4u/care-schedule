@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bed, ChevronLeft, ChevronRight, DoorOpen, Moon, Search, Sun } from 'lucide-react';
 import {
   formatStaffNameWithRedCount,
@@ -14,6 +14,7 @@ import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 interface DailyViewProps {
   schedule: MonthlySchedule;
   selectedDay: number;
+  highlightDay?: number | null;
   favoriteStaffId: number | null;
   onSelectDay: (day: number) => void;
   onJumpToStaff: (staffId: number) => void;
@@ -22,14 +23,40 @@ interface DailyViewProps {
 export const DailyView: React.FC<DailyViewProps> = ({
   schedule,
   selectedDay,
+  highlightDay = null,
   favoriteStaffId,
   onSelectDay,
   onJumpToStaff,
 }) => {
   const [filterText, setFilterText] = useState('');
+  const stripRef = useRef<HTMLDivElement>(null);
+  const dayButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const hasCenteredOnceRef = useRef(false);
   const daysInMonth = getDaysInYearMonth(schedule.yearMonth);
   const weekdays = useMemo(() => getMonthWeekdays(schedule.yearMonth), [schedule.yearMonth]);
   const safeDay = Math.min(Math.max(1, selectedDay), daysInMonth);
+
+  useEffect(() => {
+    const centerSelectedDay = (behavior: ScrollBehavior) => {
+      const container = stripRef.current;
+      const target = dayButtonRefs.current.get(safeDay);
+      if (!container || !target) return;
+
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const targetCenter = target.offsetLeft + target.offsetWidth / 2;
+      const desiredLeft = Math.min(maxScroll, Math.max(0, targetCenter - container.clientWidth / 2));
+      container.scrollTo({ left: desiredLeft, behavior });
+    };
+
+    const isInitial = !hasCenteredOnceRef.current;
+    hasCenteredOnceRef.current = true;
+
+    const rafId = window.requestAnimationFrame(() => {
+      centerSelectedDay(isInitial ? 'auto' : 'smooth');
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [safeDay, schedule.yearMonth]);
 
   const categorized = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -140,9 +167,13 @@ export const DailyView: React.FC<DailyViewProps> = ({
         </div>
 
         {/* Quick horizontal day selector */}
-        <div className="flex gap-1.5 overflow-x-auto pb-1 pt-0.5 no-scrollbar">
+        <div
+          ref={stripRef}
+          className="relative flex gap-1.5 overflow-x-auto pb-1 pt-0.5 no-scrollbar"
+        >
           {weekdays.map((w) => {
             const active = w.day === safeDay;
+            const isToday = highlightDay === w.day;
             const dowColor = active
               ? 'text-indigo-100'
               : w.dow === 0
@@ -153,12 +184,21 @@ export const DailyView: React.FC<DailyViewProps> = ({
             return (
               <button
                 key={w.day}
+                ref={(el) => {
+                  if (el) {
+                    dayButtonRefs.current.set(w.day, el);
+                  } else {
+                    dayButtonRefs.current.delete(w.day);
+                  }
+                }}
                 type="button"
                 onClick={() => onSelectDay(w.day)}
                 className={`shrink-0 w-11 min-h-[44px] py-1.5 rounded-xl border text-center transition-colors flex flex-col items-center justify-center tabular-nums ${
                   active
                     ? 'border-indigo-600 bg-indigo-600 text-white'
-                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800'
+                    : isToday
+                      ? 'border-indigo-400 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-300'
+                      : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800'
                 }`}
               >
                 <span className={`text-[10px] font-semibold ${dowColor}`}>{w.label}</span>

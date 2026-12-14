@@ -151,13 +151,7 @@ export default function App() {
     }
   });
 
-  const [selectedDailyDate, setSelectedDailyDate] = useState<number>(() => {
-    const now = new Date();
-    if (now.getFullYear() === 2026 && now.getMonth() === 11) {
-      return now.getDate();
-    }
-    return 3;
-  });
+  const [selectedDailyDate, setSelectedDailyDate] = useState<number>(() => new Date().getDate());
 
   const [detailModal, setDetailModal] = useState<{ staff: StaffScheduleRow; day: number } | null>(null);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
@@ -648,7 +642,16 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    if (item.id === 'daily' && activeTab !== 'daily') {
+                      const now = new Date();
+                      const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                      if (selectedYearMonth === currentYm) {
+                        setSelectedDailyDate(now.getDate());
+                      }
+                    }
+                    setActiveTab(item.id);
+                  }}
                   className={`min-h-[38px] py-1.5 px-2 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-white text-indigo-600 font-bold shadow-xs'
@@ -681,6 +684,7 @@ export default function App() {
           <DailyView
             schedule={currentSchedule}
             selectedDay={selectedDailyDate}
+            highlightDay={highlightDay}
             favoriteStaffId={favoriteStaffId}
             onSelectDay={setSelectedDailyDate}
             onJumpToStaff={(id) => {
