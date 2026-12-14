@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { MousePointerClick } from 'lucide-react';
-import { getMonthWeekdays, parseShift, STAFF_GROUPS } from '../utils/scheduleHelpers.ts';
+import {
+  countRedHighlightShifts,
+  formatStaffNameWithRedCount,
+  getMonthWeekdays,
+  parseShift,
+  STAFF_GROUPS,
+} from '../utils/scheduleHelpers.ts';
 import type { MonthlySchedule, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
 
@@ -45,18 +51,13 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
           {STAFF_GROUPS.map((grp) => {
             const count = schedule.staff.filter((s) => s.group === grp).length;
             const active = groupFilter === grp;
-            const baseColor =
-              grp === '노랑조'
-                ? 'bg-yellow-100 text-yellow-950 border-yellow-300'
-                : grp === '연보라조'
-                  ? 'bg-indigo-100 text-indigo-950 border-indigo-300'
-                  : 'bg-slate-200 text-slate-800 border-slate-300';
+            const theme = getGroupTheme(grp);
             return (
               <button
                 key={grp}
                 type="button"
                 onClick={() => setGroupFilter(grp)}
-                className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${baseColor} ${
+                className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${theme.badge} ${
                   active ? 'ring-2 ring-indigo-600 font-bold' : 'opacity-85 hover:opacity-100'
                 }`}
               >
@@ -124,6 +125,8 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
               {filteredStaff.map((staff) => {
                 const groupTheme = getGroupTheme(staff.group);
                 const isFav = staff.id === favoriteStaffId;
+                const redCount = countRedHighlightShifts(staff.shifts, weekdays.length);
+                const displayName = formatStaffNameWithRedCount(staff, weekdays.length);
                 return (
                   <tr key={staff.id} className="hover:brightness-95 transition-all">
                     <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800`}>
@@ -131,10 +134,11 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                     </td>
                     <td
                       onClick={() => onJumpToStaff(staff.id)}
+                      title={`${displayName} · 붉은색 강조 ${redCount}회`}
                       className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 py-2 text-left font-bold text-slate-900 cursor-pointer sticky-col-shadow`}
                     >
                       {isFav ? '★ ' : ''}
-                      {staff.name}
+                      {displayName}
                     </td>
                     {weekdays.map((w) => {
                       const parsed = parseShift(staff.shifts[w.day - 1]);

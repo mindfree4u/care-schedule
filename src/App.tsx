@@ -28,7 +28,9 @@ import {
   formatYearMonthLabel,
   generateAutoRotationStaff,
   getDaysInYearMonth,
+  getStaffBaseName,
   normalizeShiftsLength,
+  normalizeStaffGroup,
   SEED_DECEMBER_2026,
 } from './utils/scheduleHelpers.ts';
 import { auth, googleProvider } from './firebase.ts';
@@ -75,7 +77,23 @@ function readCachedSchedules(): Record<string, MonthlySchedule> {
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, MonthlySchedule>;
       if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-        return parsed;
+        const normalized: Record<string, MonthlySchedule> = {};
+        Object.entries(parsed).forEach(([ym, m]) => {
+          normalized[ym] = {
+            ...m,
+            staff: Array.isArray(m.staff)
+              ? m.staff.map((row, idx) => {
+                  const safeId = Number.isInteger(row.id) && row.id >= 1 ? row.id : idx + 1;
+                  return {
+                    ...row,
+                    id: safeId,
+                    group: normalizeStaffGroup(row.group, safeId),
+                  };
+                })
+              : [],
+          };
+        });
+        return normalized;
       }
     }
   } catch {
@@ -406,10 +424,15 @@ export default function App() {
 
     let staffRows: StaffScheduleRow[];
     if (params.mode === 'import' && params.staff) {
-      staffRows = params.staff.map((s) => ({
-        ...s,
-        shifts: normalizeShiftsLength(s.shifts, daysInMonth),
-      }));
+      staffRows = params.staff.map((s, idx) => {
+        const safeId = Number.isInteger(s.id) && s.id >= 1 ? s.id : idx + 1;
+        return {
+          ...s,
+          id: safeId,
+          group: normalizeStaffGroup(s.group, safeId),
+          shifts: normalizeShiftsLength(s.shifts, daysInMonth),
+        };
+      });
     } else if (params.mode === 'copy') {
       staffRows = source.staff.map((s) => ({
         ...s,
@@ -520,7 +543,7 @@ export default function App() {
       }
       const staff = currentSchedule.staff.find((s) => s.id === staffId);
       if (staff) {
-        showToast(`'${staff.name}'님이 내 근무표로 고정되었습니다.`);
+        showToast(`'${getStaffBaseName(staff.name)}'님이 내 근무표로 고정되었습니다.`);
       }
     }
   };
@@ -599,7 +622,7 @@ export default function App() {
                 className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100 whitespace-nowrap shrink-0 transition-colors"
               >
                 <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                <span>{favoriteStaff.name}</span>
+                <span>{getStaffBaseName(favoriteStaff.name)}</span>
               </button>
             )}
 

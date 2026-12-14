@@ -10,21 +10,49 @@ export interface GroupTheme {
 
 export function getGroupTheme(group: StaffGroup): GroupTheme {
   switch (group) {
-    case '노랑조':
+    case '1조':
       return {
         bgCell: 'bg-[#f4e842]/45',
         bgHeader: 'bg-[#f4e842]',
         badge: 'bg-yellow-200 text-yellow-950 border border-yellow-300',
         dot: 'bg-yellow-400',
       };
-    case '연보라조':
+    case '2조':
       return {
         bgCell: 'bg-[#b8c0d8]/45',
         bgHeader: 'bg-[#b8c0d8]',
         badge: 'bg-indigo-100 text-indigo-950 border border-indigo-300',
         dot: 'bg-indigo-400',
       };
-    case '회색조':
+    case '3조':
+      return {
+        bgCell: 'bg-emerald-200/45',
+        bgHeader: 'bg-emerald-200',
+        badge: 'bg-emerald-100 text-emerald-950 border border-emerald-300',
+        dot: 'bg-emerald-500',
+      };
+    case '4조':
+      return {
+        bgCell: 'bg-sky-200/50',
+        bgHeader: 'bg-sky-200',
+        badge: 'bg-sky-100 text-sky-950 border border-sky-300',
+        dot: 'bg-sky-500',
+      };
+    case '5조':
+      return {
+        bgCell: 'bg-orange-200/45',
+        bgHeader: 'bg-orange-200',
+        badge: 'bg-orange-100 text-orange-950 border border-orange-300',
+        dot: 'bg-orange-400',
+      };
+    case '6조':
+      return {
+        bgCell: 'bg-purple-200/45',
+        bgHeader: 'bg-purple-200',
+        badge: 'bg-purple-100 text-purple-950 border border-purple-300',
+        dot: 'bg-purple-400',
+      };
+    case '기타':
     default:
       return {
         bgCell: 'bg-slate-200/60',

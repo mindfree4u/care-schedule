@@ -17,8 +17,8 @@ import {
 import {
   getDaysInYearMonth,
   normalizeShiftsLength,
+  normalizeStaffGroup,
   SEED_DECEMBER_2026,
-  STAFF_GROUPS,
 } from '../utils/scheduleHelpers.ts';
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type { MonthlySchedule, MonthStatus, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
@@ -63,9 +63,9 @@ function sanitizeStaffRowsForBlueprint(
 ): StaffScheduleRow[] {
   const daysInMonth = getDaysInYearMonth(yearMonth);
   return staff.slice(0, 100).map((row, index) => {
-    const safeGroup: StaffGroup = STAFF_GROUPS.includes(row.group) ? row.group : '노랑조';
-    const safeName = (row.name || `근무자${index + 1}`).trim().slice(0, 40) || `근무자${index + 1}`;
     const safeId = Number.isInteger(row.id) && row.id >= 1 && row.id <= 9999 ? row.id : index + 1;
+    const safeGroup: StaffGroup = normalizeStaffGroup(row.group, safeId);
+    const safeName = (row.name || `근무자${index + 1}`).trim().slice(0, 40) || `근무자${index + 1}`;
     const normalized = normalizeShiftsLength(row.shifts || [], daysInMonth).map((s) =>
       typeof s === 'string' ? s.trim().slice(0, 24) : ''
     );

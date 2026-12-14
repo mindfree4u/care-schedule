@@ -52,7 +52,7 @@ service cloud.firestore {
         row.name is string &&
         row.name.size() >= 1 &&
         row.name.size() <= 40 &&
-        row.group in ['노랑조', '연보라조', '회색조'] &&
+        row.group in ['1조', '2조', '3조', '4조', '5조', '6조', '기타'] &&
         row.shifts is list &&
         row.shifts.size() >= 28 &&
         row.shifts.size() <= 31 &&

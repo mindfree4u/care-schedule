@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Search, Star, X } from 'lucide-react';
 import {
+  formatStaffNameWithRedCount,
   formatUnitDescription,
   formatYearMonthLabel,
   getDaysInYearMonth,
@@ -163,7 +164,7 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
                 filteredStaff.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.id === favoriteStaffId ? '★ ' : ''}
-                    {s.id}. {s.name} [{s.group}]
+                    {s.id}. {formatStaffNameWithRedCount(s, daysInMonth)} [{s.group}]
                   </option>
                 ))
               )}
@@ -177,7 +178,9 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
               </span>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-base font-bold text-slate-900 truncate">{selectedStaff.name}</h2>
+                  <h2 className="text-base font-bold text-slate-900 truncate">
+                    {formatStaffNameWithRedCount(selectedStaff, daysInMonth)}
+                  </h2>
                   <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 ${groupTheme.badge}`}>
                     {selectedStaff.group}
                   </span>

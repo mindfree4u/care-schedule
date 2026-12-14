@@ -10,10 +10,10 @@ import {
   generateAutoRotationStaff,
   getDaysInYearMonth,
   normalizeShiftsLength,
+  normalizeStaffGroup,
   SEED_DECEMBER_2026,
-  STAFF_GROUPS,
 } from './src/utils/scheduleHelpers.ts';
-import type { MonthlySchedule, MonthStatus, MonthSummary, StaffGroup, StaffScheduleRow } from './src/types/schedule.ts';
+import type { MonthlySchedule, MonthStatus, MonthSummary, StaffScheduleRow } from './src/types/schedule.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -181,13 +181,12 @@ function sanitizeStaffRows(rawStaff: unknown, daysInMonth: number): StaffSchedul
     const row = item as Record<string, unknown>;
     const id = Number(row.id);
     const name = typeof row.name === 'string' ? row.name.trim() : '';
-    const group = row.group as StaffGroup;
 
     if (!Number.isInteger(id) || id < 1 || id > 9999 || seenIds.has(id)) return null;
     if (!name || name.length > 40) return null;
-    if (!STAFF_GROUPS.includes(group)) return null;
     if (!Array.isArray(row.shifts)) return null;
 
+    const group = normalizeStaffGroup(row.group, id);
     seenIds.add(id);
     const shifts = normalizeShiftsLength(
       row.shifts.map((s) => (typeof s === 'string' ? s.trim().slice(0, 24) : '')),
@@ -491,9 +490,69 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: disableHmr ? false : { server: httpServer },
+        ...(disableHmr ? { ws: false as const } : {}),
       },
       appType: 'spa',
     });
+
+    if (disableHmr) {
+      const noWsViteClient = `
+const sheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined') return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay {}
+`;
+      app.get('/@vite/client', (_req: Request, res: Response) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(noWsViteClient);
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');

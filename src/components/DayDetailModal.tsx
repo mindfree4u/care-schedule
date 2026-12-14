@@ -1,6 +1,12 @@
 import React from 'react';
 import { CalendarDays, X } from 'lucide-react';
-import { formatUnitDescription, formatYearMonthLabel, getMonthWeekdays, parseShift } from '../utils/scheduleHelpers.ts';
+import {
+  formatStaffNameWithRedCount,
+  formatUnitDescription,
+  formatYearMonthLabel,
+  getMonthWeekdays,
+  parseShift,
+} from '../utils/scheduleHelpers.ts';
 import type { MonthlySchedule, StaffScheduleRow } from '../types/schedule.ts';
 import { getShiftVisualStyle } from '../utils/shiftStyles.ts';
 
@@ -49,7 +55,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
               {formatYearMonthLabel(schedule.yearMonth)} {day}일 ({info.label})
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              {staff.id}번 {staff.name} · {staff.group}
+              {staff.id}번 {formatStaffNameWithRedCount(staff, weekdays.length)} · {staff.group}
             </p>
           </div>
           <button
@@ -84,7 +90,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                     key={peer.id}
                     className="inline-block px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-semibold"
                   >
-                    {peer.name}
+                    {formatStaffNameWithRedCount(peer, weekdays.length)}
                   </span>
                 ))}
               </div>

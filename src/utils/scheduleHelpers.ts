@@ -10,7 +10,24 @@ import type {
 
 export const WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
-export const STAFF_GROUPS: StaffGroup[] = ['노랑조', '연보라조', '회색조'];
+export const STAFF_GROUPS: StaffGroup[] = ['1조', '2조', '3조', '4조', '5조', '6조', '기타'];
+
+export function getDefaultGroupByStaffId(id: number): StaffGroup {
+  if (id >= 1 && id <= 3) return '1조';
+  if (id >= 4 && id <= 6) return '2조';
+  if (id >= 7 && id <= 9) return '3조';
+  if (id >= 10 && id <= 12) return '4조';
+  if (id >= 13 && id <= 15) return '5조';
+  if (id >= 16 && id <= 17) return '6조';
+  return '기타';
+}
+
+export function normalizeStaffGroup(group: unknown, staffId: number): StaffGroup {
+  if (typeof group === 'string' && (STAFF_GROUPS as readonly string[]).includes(group)) {
+    return group as StaffGroup;
+  }
+  return getDefaultGroupByStaffId(staffId);
+}
 
 export const SHIFT_PRESETS: ShiftPresetOption[] = [
   { code: '', label: '휴무', category: 'off' },
@@ -102,6 +119,32 @@ export function buildShiftRaw(label: string, highlight: ShiftHighlight = null): 
   return clean;
 }
 
+export function getStaffBaseName(name: string): string {
+  const stripped = name.replace(/\s*\(\d+\)\s*$/, '').trim();
+  return stripped || name.trim();
+}
+
+export function countRedHighlightShifts(shifts: string[], daysInMonth?: number): number {
+  const len = typeof daysInMonth === 'number' ? Math.min(daysInMonth, shifts.length) : shifts.length;
+  let count = 0;
+  for (let i = 0; i < len; i++) {
+    const parsed = parseShift(shifts[i]);
+    if (!parsed.isOff && parsed.highlight === 'red') {
+      count++;
+    }
+  }
+  return count;
+}
+
+export function formatStaffNameWithRedCount(
+  staff: Pick<StaffScheduleRow, 'name' | 'shifts'>,
+  daysInMonth?: number
+): string {
+  const baseName = getStaffBaseName(staff.name);
+  const redCount = countRedHighlightShifts(staff.shifts, daysInMonth);
+  return `${baseName}(${redCount})`;
+}
+
 export function formatUnitDescription(label: string): string {
   if (/^\d+(-\d+)*$/.test(label)) {
     const units = label
@@ -136,7 +179,7 @@ export function generateAutoRotationStaff(
 
   return staffList.map((staff, idx) => {
     const shifts = new Array<string>(days).fill('');
-    if (staff.group === '회색조') {
+    if (staff.group === '기타') {
       const unitCode = grayUnits[idx % grayUnits.length];
       for (let d = 0; d < days; d++) {
         const dow = (startDow + d) % 7;
@@ -148,7 +191,8 @@ export function generateAutoRotationStaff(
         }
       }
     } else {
-      const pool = staff.group === '노랑조' ? yellowUnits : purpleUnits;
+      const isOddGroup = staff.group === '1조' || staff.group === '3조' || staff.group === '5조';
+      const pool = isOddGroup ? yellowUnits : purpleUnits;
       const unitCode = pool[idx % pool.length];
       const phase = idx % 5;
       for (let d = 0; d < days; d++) {
@@ -180,140 +224,140 @@ export const SEED_DECEMBER_2026: MonthlySchedule = {
   staff: [
     {
       id: 1,
-      name: '김정순(3)',
-      group: '노랑조',
+      name: '김정순',
+      group: '1조',
       shifts: ['', '8', '8-9|red', '야', '', '주|blue', '8', '8-9', '야', '', '', '8-9', '10-11', '8-9', '', '5-7', '1-2', '8|red', '야', '', '', '8-9', '8-9', '야', '', '8-9|red', '8', '10-11', '야', '', ''],
     },
     {
       id: 2,
-      name: '유승희(2)',
-      group: '노랑조',
+      name: '유승희',
+      group: '1조',
       shifts: ['', '5-7', '5-7', '야', '', '', '5-7', '5-7', '야', '', '5-7', '5-7|red', '5-7', '야', '', '', '5-7', '5-7', '야', '', '3-4', '5-7', '주|blue', '야', '', '', '5-7|red', '5-7', '야', '', '5-7'],
     },
     {
       id: 3,
-      name: '권완순(1)',
-      group: '노랑조',
+      name: '권완순',
+      group: '1조',
       shifts: ['', '3-4', '3-4', '주|blue', '', '3-4', '3-4', '3-4', '야', '', '', '3-4', '3-4|red', '야', '', '3-4', '3-4', '야', '야', '', '', '3-4', '3-4', '야', '', '3-4', '3-4', '야', '야', '', ''],
     },
     {
       id: 4,
-      name: '이복남(1)',
-      group: '연보라조',
+      name: '이복남',
+      group: '2조',
       shifts: ['', '10-11', '10-11', '야', '야', '', '', '주|blue', '주|blue', '야', '', '10-11', '10-11', '10-11', '야', '', '', '10-11', '10-11', '야', '', '', '10-11', '10-11', '야', '', '10-11', '10-11', '10-11', '야', ''],
     },
     {
       id: 5,
-      name: '신금숙(2)',
-      group: '연보라조',
+      name: '신금숙',
+      group: '2조',
       shifts: ['', '1-2', '1-2', '10-11|red', '야', '', '', '1-2', '5-7', '야', '', '1-2', '주|blue', '5-7', '야', '', '', '1-2', '5-7', '야', '', '3-4', '5-7|red', '5-7', '야', '', '', '1-2', '3-4', '야', ''],
     },
     {
       id: 6,
-      name: '정화순(2)',
-      group: '연보라조',
+      name: '정화순',
+      group: '2조',
       shifts: ['', '10-11', '5-7', '10-11', '야', '', '', '3-4|red', '', '야', '', '3-4', '10-11', '12-14', '야', '', '', '10-11', '12-14|red', '야', '', '5-7', '12-14', '3-4', '야', '', '3-4', '3-4', '12-14', '야', ''],
     },
     {
       id: 7,
-      name: '이영자(1)',
-      group: '노랑조',
+      name: '이영자',
+      group: '3조',
       shifts: ['야', '', '', '3-4', '3-4', '야', '', '', '3-4|red', '3-4', '야', '', '3-4', '3-4', '3-4', '야', '', '', '3-4', '주|blue', '야', '', '3-4', '3-4', '3-4', '야', '', '', '3-4', '3-4', '야'],
     },
     {
       id: 8,
-      name: '하은희(1)',
-      group: '노랑조',
+      name: '하은희',
+      group: '3조',
       shifts: ['야', '', '주|blue', '1-2', '1-2', '야', '', '', '1-2', '1-2|red', '야', '', '', '1-2', '1-2', '야', '', '', '1-2', '1-2', '야', '', '1-2', '1-2', '주|blue', '야', '', '', '1-2', '1-2', '야'],
     },
     {
       id: 9,
-      name: '진미숙(0)',
-      group: '노랑조',
+      name: '진미숙',
+      group: '3조',
       shifts: ['8', '', '', '8', '8-9', '', '', '10-11', '8', '', '8', '10-11', '8', '', '8-9', '8-9', '8', '주|blue', '8-9', '8-9', '', '주|blue', '8-9', '10-11', '', '8-9', '5-7', '8', '', '8-9', '8'],
     },
     {
       id: 10,
-      name: '박영순(1)',
-      group: '연보라조',
+      name: '박영순',
+      group: '4조',
       shifts: ['5-7', '주|blue', '', '5-7', '5-7', '8-9', '야', '', '', '5-7', '야', '야', '', '', '5-7', '야', '야', '', '', '5-7', '5-7|red', '야', '', '5-7', '5-7', '5-7', '야', '', '', '5-7', '5-7'],
     },
     {
       id: 11,
-      name: '옥귀남(2)',
-      group: '연보라조',
+      name: '옥귀남',
+      group: '4조',
       shifts: ['10-11', '야', '', '', '10-11', '10-11', '야', '', '', '10-11', '10-11', '야', '', '', '10-11', '10-11', '야', '', '주|blue', '10-11', '10-11', '야', '', '', '10-11|red', '10-11', '야', '', '5-7', '10-11', '주|blue'],
     },
     {
       id: 12,
-      name: '박지은(1)',
-      group: '연보라조',
+      name: '박지은',
+      group: '4조',
       shifts: ['야', '야', '', '5-7', '12-14|red', '12-14', '야', '', '', '주|blue', '5-7', '야', '', '', '12-14', '12-14', '야', '', '', '12-14', '8', '야', '', '8', '8', '주', '야', '', '', '8-9', '3-4'],
     },
     {
       id: 13,
-      name: '김인자(2)',
-      group: '노랑조',
+      name: '김인자',
+      group: '5조',
       shifts: ['1-2|red', '야', '야', '', '', '1-2', '1-2', '야', '', '8-9', '1-2|red', '5-7', '야', '', '', '1-2', '1-2', '야', '', '', '1-2', '1-2', '야', '', '1-2', '1-2', '1-2', '주|blue', '', '', '1-2'],
     },
     {
       id: 14,
-      name: '김정연(2)',
-      group: '노랑조',
+      name: '김정연',
+      group: '5조',
       shifts: ['10-11', '3-4', '야', '', '주|blue', '12-14|red', '10-11', '야', '', '', '3-4', '12-14', '야', '', '', '10-11|red', '10-11', '야', '', '', '10-11', '12-14', '야', '', '', '12-14', '10-11', '야', '', '주|blue', '10-11'],
     },
     {
       id: 15,
-      name: '김경애(3)',
-      group: '노랑조',
+      name: '김경애',
+      group: '5조',
       shifts: ['3-4', '1-2', '야', '', '교육', '', '3-4', '야', '', '12-14', '10-11', '8-9', '야', '', '', '5-7', '3-4|red', '', '', '3-4|red', '3-4', '1-2', '야', '', '', '3-4', '1-2', '야', '', '5-7', '교육|slash'],
     },
     {
       id: 16,
-      name: '손영수(0)',
-      group: '연보라조',
+      name: '손영수',
+      group: '6조',
       shifts: ['야', '', '야', '', '야', '야', '', '야', '', '', '야', '야', '', '야', '야', '', '', '주|blue', '야', '', '야', '야', '', '주|blue', '야', '야', '', '야', '', '야', '야'],
     },
     {
       id: 17,
-      name: '서지영(6)',
-      group: '연보라조',
+      name: '서지영',
+      group: '6조',
       shifts: ['', '야|red', '', '야', '', '야|red', '야', '', '야|red', '야', '', '주|blue', '야', '야', '', '야|red', '야', '', '야', '야', '', '야|red', '야', '', '야', '야', '', '', '야|red', '', '야'],
     },
     {
       id: 18,
-      name: '형규순(0)',
-      group: '회색조',
+      name: '형규순',
+      group: '기타',
       shifts: ['주', '주', '', '주', '', '주', '주', '', '주', '주', '', '주', '주', '', '', '', '', '주', '주|blue', '주', '주', '주', '', '', '주', '주', '', '주', '주', '주', '주'],
     },
     {
       id: 19,
-      name: '조준의(0)',
-      group: '회색조',
+      name: '조준의',
+      group: '기타',
       shifts: ['주', '', '주', '', '주', '주', '', '주', '', '주', '주', '주', '주', '', '', '', '', '', '주', '주', '주', '', '', '', '', '', '', '', '주', '주', '주'],
     },
     {
       id: 20,
-      name: '김연정(0)',
-      group: '회색조',
+      name: '김연정',
+      group: '기타',
       shifts: ['3-4', '', '12-14', '1-2', '', '주|blue', '10-11', '12-14', '10-11', '', '3-4', '', '1-2', '10-11', '3-4', '', '5-7', '3-4', '3-4', '', '5-7', '10-11', '5-7', '', '10-11', '5-7', '', '', '8-9', '12-14', '10-11'],
     },
     {
       id: 21,
-      name: '홍예주(0)',
-      group: '회색조',
+      name: '홍예주',
+      group: '기타',
       shifts: ['1-2', '5-7', '', '3-4', '8-9', '5-7', '', '10-11', '10-11', '3-4', '', '', '1-2', '5-7', '8-9', '', '10-11', '5-7', '8-9', '', '1-2', '8-9', '12-14', '', '3-4', '12-14', '', '', '8-9', '12-14', '1-2'],
     },
     {
       id: 22,
-      name: '정훈기(0)',
-      group: '회색조',
+      name: '정훈기',
+      group: '기타',
       shifts: ['9-12-14', '9-12-14', '9-12-14', '9-12-14', '', '', '9-12-14', '', '9-12-14', '12-14', '9-12-14', '', '9-12-14', '12-14', '12-14', '', '9-12-14', '9-12-14', '12-14', '', '9-12-14', '12-14', '', '9-12-14', '9-12-14', '', '9-12-14', '9-12-14', '', '12-14', '9-12-14'],
     },
     {
       id: 23,
-      name: '정상현(0)',
-      group: '회색조',
+      name: '정상현',
+      group: '기타',
       shifts: ['9-12-14', '9-12-14', '', '9-12-14', '9-12-14', '', '9-12-14', '12-14', '9-12-14', '', '9-12-14', '12-14', '9-12-14', '', '', '12-14', '9-12-14', '9-12-14', '', '12-14', '12-14', '', '12-14', '9-12-14', '9-12-14', '', '9-12-14', '12-14', '12-14', '', '9-12-14'],
     },
   ],

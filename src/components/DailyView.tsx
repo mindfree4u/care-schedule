@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bed, ChevronLeft, ChevronRight, DoorOpen, Moon, Search, Sun } from 'lucide-react';
 import {
+  formatStaffNameWithRedCount,
   formatYearMonthLabel,
   getDaysInYearMonth,
   getMonthWeekdays,
@@ -206,7 +207,7 @@ export const DailyView: React.FC<DailyViewProps> = ({
                       <div className="min-w-0 pr-1.5">
                         <div className="text-xs font-bold text-slate-900 truncate">
                           {isFav ? '★ ' : ''}
-                          {staff.name}
+                          {formatStaffNameWithRedCount(staff, daysInMonth)}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5 truncate tabular-nums">
                           {staff.id}번 · <span className={`inline-block px-1 rounded ${groupTheme.badge}`}>{staff.group}</span>

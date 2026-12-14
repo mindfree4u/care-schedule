@@ -1,4 +1,4 @@
-export type StaffGroup = '노랑조' | '연보라조' | '회색조';
+export type StaffGroup = '1조' | '2조' | '3조' | '4조' | '5조' | '6조' | '기타';
 
 export type ShiftHighlight = 'red' | 'blue' | 'slash' | null;
 

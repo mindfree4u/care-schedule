@@ -35,9 +35,13 @@ import {
 } from '../services/firestoreSchedules.ts';
 import {
   buildShiftRaw,
+  countRedHighlightShifts,
+  formatStaffNameWithRedCount,
   formatYearMonthLabel,
   getDaysInYearMonth,
+  getDefaultGroupByStaffId,
   getMonthWeekdays,
+  getStaffBaseName,
   parseShift,
   SHIFT_PRESETS,
   STAFF_GROUPS,
@@ -166,7 +170,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [patternEndDay, setPatternEndDay] = useState(getDaysInYearMonth(currentSchedule.yearMonth));
 
   const [newStaffName, setNewStaffName] = useState('');
-  const [newStaffGroup, setNewStaffGroup] = useState<StaffGroup>('노랑조');
+  const [newStaffGroup, setNewStaffGroup] = useState<StaffGroup>('기타');
 
   const [grantUid, setGrantUid] = useState('');
   const [grantLabel, setGrantLabel] = useState('');
@@ -254,7 +258,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           if (prev && prev.label === '야' && parsed.label !== '야') {
             foundWarnings.push({
               staffId: s.id,
-              staffName: s.name,
+              staffName: getStaffBaseName(s.name),
               day: i + 1,
               reason: `${i}일 야간 후 ${i + 1}일(${parsed.label}) 연속 배정`,
             });
@@ -262,7 +266,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           if (consecutiveWork === 6) {
             foundWarnings.push({
               staffId: s.id,
-              staffName: s.name,
+              staffName: getStaffBaseName(s.name),
               day: i + 1,
               reason: `${i + 1}일 기준 6일 연속 근무`,
             });
@@ -677,6 +681,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     pushUndoAndMutate((rows) => rows.filter((r) => r.id !== staffId));
   };
 
+  const handleAssignDefaultGroupsById = () => {
+    pushUndoAndMutate((rows) =>
+      rows.map((r) => ({
+        ...r,
+        group: getDefaultGroupByStaffId(r.id),
+      }))
+    );
+    onShowToast('연번 기준(1~6조·기타)으로 조가 일괄 배정되었습니다. 저장을 눌러 확정하세요.');
+  };
+
   const handleExportCsv = () => {
     const toCsvPlainText = (val: string): string => {
       if (!val) return '""';
@@ -686,9 +700,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     const header = ['연번', '성명', '조', ...weekdays.map((w) => `${w.day}일(${w.label})`)];
     const lines = [header.join(',')];
     draft.staff.forEach((s) => {
+      const displayName = formatStaffNameWithRedCount(s, daysInMonth);
       const cells = [
         String(s.id),
-        `"${s.name.replace(/"/g, '""')}"`,
+        `"${displayName.replace(/"/g, '""')}"`,
         `"${s.group}"`,
         ...weekdays.map((w) => toCsvPlainText(s.shifts[w.day - 1] || '')),
       ];
@@ -1088,7 +1103,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 <span className="text-slate-500">적용 미리보기:</span>
                 <span
                   className={`px-2.5 py-1 rounded-md text-xs ${
-                    getShiftVisualStyle(parseShift(activeBrushRaw), '노랑조').badgeClass
+                    getShiftVisualStyle(parseShift(activeBrushRaw), '1조').badgeClass
                   }`}
                 >
                   {activeBrushRaw || '휴무'}
@@ -1183,6 +1198,8 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 const groupTheme = getGroupTheme(staff.group);
                 const m = staffMetrics.get(staff.id) || { work: 0, off: 0, night: 0 };
                 const rowWarnDays = new Set(warnings.filter((w) => w.staffId === staff.id).map((w) => w.day));
+                const redCount = countRedHighlightShifts(staff.shifts, daysInMonth);
+                const displayName = formatStaffNameWithRedCount(staff, daysInMonth);
 
                 return (
                   <tr key={staff.id}>
@@ -1191,7 +1208,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     </td>
                     <td className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 py-1.5 text-left font-bold text-slate-900 sticky-col-shadow`}>
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate max-w-[72px]">{staff.name}</span>
+                        <span
+                          className="truncate max-w-[78px]"
+                          title={`${displayName} · 붉은색 강조 ${redCount}회`}
+                        >
+                          {displayName}
+                        </span>
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
@@ -1207,7 +1229,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                           <button
                             type="button"
                             title="이 행 모두 휴무로 비우기"
-                            onClick={() => handleClearRow(staff.id, staff.name)}
+                            onClick={() => handleClearRow(staff.id, getStaffBaseName(staff.name))}
                             className="p-1 rounded hover:bg-black/10 text-slate-700"
                           >
                             <Eraser className="w-3 h-3" />
@@ -1261,12 +1283,20 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               })}
 
               <tr className="bg-slate-100 font-bold text-slate-700 sticky bottom-0 z-10">
-                <td colSpan={2} className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow">
+                <td
+                  colSpan={2}
+                  title="주간·호실 등 야간 제외 출근 인원 (야간 인원)"
+                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow"
+                >
                   일별 출근(야간)
                 </td>
                 {dailyTotals.map((t, idx) => (
-                  <td key={`tot-${idx}`} className="border border-slate-300 px-1 py-1.5 text-center text-[11px]">
-                    <div className="text-slate-900">{t.working}</div>
+                  <td
+                    key={`tot-${idx}`}
+                    title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 ${t.working}명)`}
+                    className="border border-slate-300 px-1 py-1.5 text-center text-[11px]"
+                  >
+                    <div className="text-slate-900">{t.working - t.night}</div>
                     <div className="text-[10px] text-indigo-700">({t.night})</div>
                   </td>
                 ))}
@@ -1472,7 +1502,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               >
                 {draft.staff.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.id}. {s.name} [{s.group}]
+                    {s.id}. {formatStaffNameWithRedCount(s, daysInMonth)} [{s.group}]
                   </option>
                 ))}
               </select>
@@ -1584,7 +1614,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 maxLength={40}
                 value={newStaffName}
                 onChange={(e) => setNewStaffName(e.target.value)}
-                placeholder="새 근무자 이름 (예: 홍길동(0))"
+                placeholder="새 근무자 이름 (예: 홍길동)"
                 className="flex-1 min-w-[160px] min-h-[40px] px-3 py-1.5 border border-slate-200 rounded-xl text-xs"
               />
               <select
@@ -1607,42 +1637,59 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             </form>
 
             <div className="py-3 overflow-y-auto divide-y divide-slate-100 space-y-1">
-              {draft.staff.map((s) => (
-                <div key={s.id} className="pt-2 flex items-center gap-2">
-                  <span className="w-7 text-center text-xs font-bold text-slate-500 tabular-nums shrink-0">
-                    {s.id}
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={40}
-                    value={s.name}
-                    onChange={(e) => handleUpdateStaffMeta(s.id, e.target.value, s.group)}
-                    className="flex-1 min-h-[36px] px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
-                  />
-                  <select
-                    value={s.group}
-                    onChange={(e) => handleUpdateStaffMeta(s.id, s.name, e.target.value as StaffGroup)}
-                    className="min-h-[36px] px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
-                  >
-                    {STAFF_GROUPS.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveStaff(s.id)}
-                    aria-label={`${s.name} 삭제`}
-                    className="p-2 rounded-lg text-red-600 hover:bg-red-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+              {draft.staff.map((s) => {
+                const baseName = getStaffBaseName(s.name);
+                const redCount = countRedHighlightShifts(s.shifts, daysInMonth);
+                return (
+                  <div key={s.id} className="pt-2 flex items-center gap-2">
+                    <span className="w-7 text-center text-xs font-bold text-slate-500 tabular-nums shrink-0">
+                      {s.id}
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={baseName}
+                      onChange={(e) => handleUpdateStaffMeta(s.id, e.target.value, s.group)}
+                      className="flex-1 min-h-[36px] px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
+                    />
+                    <span
+                      title="붉은색 강조 셀 개수 (자동 계산)"
+                      className="px-2 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold tabular-nums shrink-0"
+                    >
+                      ({redCount})
+                    </span>
+                    <select
+                      value={s.group}
+                      onChange={(e) => handleUpdateStaffMeta(s.id, baseName, e.target.value as StaffGroup)}
+                      className="min-h-[36px] px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
+                    >
+                      {STAFF_GROUPS.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveStaff(s.id)}
+                      aria-label={`${baseName} 삭제`}
+                      className="p-2 rounded-lg text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex justify-end">
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleAssignDefaultGroupsById}
+                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+              >
+                연번 기준 조 일괄 적용
+              </button>
               <button
                 type="button"
                 onClick={() => setShowRosterModal(false)}
@@ -1667,7 +1714,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  {inspectedStaff.name} · {inspectCell.day}일 ({weekdays[inspectCell.day - 1]?.label})
+                  {formatStaffNameWithRedCount(inspectedStaff, daysInMonth)} · {inspectCell.day}일 ({weekdays[inspectCell.day - 1]?.label})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   현재: {parseShift(inspectedStaff.shifts[inspectCell.day - 1]).label}
