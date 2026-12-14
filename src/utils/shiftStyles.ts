@@ -98,7 +98,7 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
     return {
       cellClass: 'bg-[#1a4388] text-white font-bold',
       badgeClass: 'bg-[#1a4388] text-white font-bold',
-      desc: '남색 강조 주간 근무',
+      desc: parsed.label === '주' ? '개인휴가 (주·남색)' : `${baseUnitDesc} (남색 강조)`,
     };
   }
 

@@ -119,6 +119,10 @@ export function buildShiftRaw(label: string, highlight: ShiftHighlight = null): 
   return clean;
 }
 
+export function isPersonalLeaveShift(parsed: ParsedShift): boolean {
+  return !parsed.isOff && parsed.label === '주' && parsed.highlight === 'blue';
+}
+
 export function getStaffBaseName(name: string): string {
   const stripped = name.replace(/\s*\(\d+\)\s*$/, '').trim();
   return stripped || name.trim();

@@ -4,6 +4,7 @@ import {
   countRedHighlightShifts,
   formatStaffNameWithRedCount,
   getMonthWeekdays,
+  isPersonalLeaveShift,
   parseShift,
   STAFF_GROUPS,
 } from '../utils/scheduleHelpers.ts';
@@ -32,6 +33,22 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
     if (groupFilter === 'ALL') return schedule.staff;
     return schedule.staff.filter((s) => s.group === groupFilter);
   }, [schedule.staff, groupFilter]);
+
+  const dailyTotals = useMemo(() => {
+    const totals = weekdays.map(() => ({ working: 0, night: 0 }));
+    for (const s of schedule.staff) {
+      for (let i = 0; i < weekdays.length; i++) {
+        const parsed = parseShift(s.shifts[i]);
+        if (!parsed.isOff && !isPersonalLeaveShift(parsed)) {
+          totals[i].working++;
+          if (parsed.label === '야') {
+            totals[i].night++;
+          }
+        }
+      }
+    }
+    return totals;
+  }, [schedule.staff, weekdays]);
 
   return (
     <div className="space-y-3">
@@ -160,6 +177,31 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                   </tr>
                 );
               })}
+              <tr className="bg-slate-100 font-bold text-slate-700 sticky bottom-0 z-10">
+                <td
+                  colSpan={2}
+                  title="주간·호실 등 야간 제외 출근 인원 (야간 인원) · 주(남색) 개인휴가 제외"
+                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow"
+                >
+                  일별 출근(야간)
+                </td>
+                {dailyTotals.map((t, idx) => {
+                  const dayNum = weekdays[idx]?.day;
+                  const isToday = highlightDay === dayNum;
+                  return (
+                    <td
+                      key={`matrix-tot-${idx}`}
+                      title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 출근 ${t.working}명, 주·남색 개인휴가 제외)`}
+                      className={`border border-slate-300 px-1 py-1.5 text-center text-[11px] ${
+                        isToday ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-600' : 'bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-slate-900">{t.working - t.night}</div>
+                      <div className="text-[10px] text-indigo-700">({t.night})</div>
+                    </td>
+                  );
+                })}
+              </tr>
             </tbody>
           </table>
         </div>

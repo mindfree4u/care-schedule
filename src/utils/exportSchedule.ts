@@ -1,0 +1,478 @@
+import type * as XLSXTypes from 'xlsx-js-style';
+import type { CellObject, CellStyle, WorkSheet } from 'xlsx-js-style';
+import type { MonthlySchedule, ParsedShift, StaffGroup } from '../types/schedule.ts';
+import {
+  formatStaffNameWithRedCount,
+  formatYearMonthLabel,
+  getDaysInYearMonth,
+  getMonthWeekdays,
+  isPersonalLeaveShift,
+  parseShift,
+} from './scheduleHelpers.ts';
+
+async function loadXlsx(): Promise<typeof XLSXTypes> {
+  const mod = await import('xlsx-js-style');
+  return 'default' in mod && mod.default
+    ? (mod.default as unknown as typeof XLSXTypes)
+    : mod;
+}
+
+interface GroupHexTheme {
+  headerBg: string;
+  cellBg: string;
+}
+
+const GROUP_HEX_THEMES: Record<StaffGroup, GroupHexTheme> = {
+  '1조': { headerBg: 'F4E842', cellBg: 'FAF5AA' },
+  '2조': { headerBg: 'B8C0D8', cellBg: 'DFE3ED' },
+  '3조': { headerBg: 'A7F3D0', cellBg: 'D7FAE9' },
+  '4조': { headerBg: 'BAE6FD', cellBg: 'DCF3FE' },
+  '5조': { headerBg: 'FED7AA', cellBg: 'FFEDD9' },
+  '6조': { headerBg: 'E9D5FF', cellBg: 'F5ECFF' },
+  '기타': { headerBg: 'E2E8F0', cellBg: 'EDF1F6' },
+};
+
+const DEFAULT_FONT_NAME = 'Malgun Gothic';
+
+const THIN_BORDER: NonNullable<CellStyle['border']> = {
+  top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+  bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
+  left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+  right: { style: 'thin', color: { rgb: 'CBD5E1' } },
+};
+
+const SUMMARY_BORDER: NonNullable<CellStyle['border']> = {
+  top: { style: 'medium', color: { rgb: '64748B' } },
+  bottom: { style: 'thin', color: { rgb: '94A3B8' } },
+  left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+  right: { style: 'thin', color: { rgb: 'CBD5E1' } },
+};
+
+function getGroupHexTheme(group: StaffGroup): GroupHexTheme {
+  return GROUP_HEX_THEMES[group] ?? GROUP_HEX_THEMES['기타'];
+}
+
+function getShiftExcelStyle(parsed: ParsedShift, group: StaffGroup): CellStyle {
+  const groupTheme = getGroupHexTheme(group);
+  const baseAlignment: CellStyle['alignment'] = {
+    horizontal: 'center',
+    vertical: 'center',
+  };
+
+  if (parsed.isOff) {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: groupTheme.cellBg } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, color: { rgb: '94A3B8' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.highlight === 'red') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: 'B92B27' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.highlight === 'blue') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: '1A4388' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.highlight === 'slash') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: 'FEE2E2' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '991B1B' } },
+      alignment: baseAlignment,
+      border: {
+        top: { style: 'thin', color: { rgb: 'F87171' } },
+        bottom: { style: 'thin', color: { rgb: 'F87171' } },
+        left: { style: 'thin', color: { rgb: 'F87171' } },
+        right: { style: 'thin', color: { rgb: 'F87171' } },
+        diagonal: { style: 'thin', color: { rgb: 'F87171' }, diagonalUp: true },
+      },
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.label === '야') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: '1E293B' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: 'FCD34D' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.label === '주') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: 'E0F2FE' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '0C4A6E' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.label === '교육') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: 'D1FAE5' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '064E3B' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  return {
+    fill: { patternType: 'solid', fgColor: { rgb: groupTheme.cellBg } },
+    font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '0F172A' } },
+    alignment: baseAlignment,
+    border: THIN_BORDER,
+    numFmt: '@',
+  };
+}
+
+function computeDailyTotals(schedule: MonthlySchedule, daysInMonth: number) {
+  const totals = Array.from({ length: daysInMonth }, () => ({ working: 0, night: 0 }));
+  for (const s of schedule.staff) {
+    for (let i = 0; i < daysInMonth; i++) {
+      const parsed = parseShift(s.shifts[i]);
+      if (!parsed.isOff && !isPersonalLeaveShift(parsed)) {
+        totals[i].working++;
+        if (parsed.label === '야') {
+          totals[i].night++;
+        }
+      }
+    }
+  }
+  return totals;
+}
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function exportScheduleToCsv(schedule: MonthlySchedule): void {
+  const daysInMonth = getDaysInYearMonth(schedule.yearMonth);
+  const weekdays = getMonthWeekdays(schedule.yearMonth);
+  const dailyTotals = computeDailyTotals(schedule, daysInMonth);
+
+  const toCsvPlainText = (val: string): string => {
+    if (!val) return '""';
+    const escaped = val.replace(/"/g, '""');
+    return `"=""${escaped}"""`;
+  };
+
+  const header = ['연번', '성명', '조', ...weekdays.map((w) => `${w.day}일(${w.label})`)];
+  const lines = [header.join(',')];
+
+  for (const s of schedule.staff) {
+    const displayName = formatStaffNameWithRedCount(s, daysInMonth);
+    const cells = [
+      String(s.id),
+      `"${displayName.replace(/"/g, '""')}"`,
+      `"${s.group}"`,
+      ...weekdays.map((w) => toCsvPlainText(s.shifts[w.day - 1] || '')),
+    ];
+    lines.push(cells.join(','));
+  }
+
+  const summaryRow = [
+    '""',
+    '"일별 출근(야간)"',
+    '""',
+    ...dailyTotals.map((t) => toCsvPlainText(`${t.working - t.night}(${t.night})`)),
+  ];
+  lines.push(summaryRow.join(','));
+
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, `근무표_${schedule.yearMonth}.csv`);
+}
+
+function setCell(XLSX: typeof XLSXTypes, ws: WorkSheet, r: number, c: number, cell: CellObject) {
+  const addr = XLSX.utils.encode_cell({ r, c });
+  ws[addr] = cell;
+}
+
+export async function buildScheduleWorkbook(schedule: MonthlySchedule) {
+  const XLSX = await loadXlsx();
+  const daysInMonth = getDaysInYearMonth(schedule.yearMonth);
+  const weekdays = getMonthWeekdays(schedule.yearMonth);
+  const dailyTotals = computeDailyTotals(schedule, daysInMonth);
+
+  const totalCols = 3 + daysInMonth + 3; // 연번, 성명, 조 + days + 근무, 휴무, 야간
+  const summaryRowIdx = 3 + schedule.staff.length;
+  const totalRows = summaryRowIdx + 1;
+
+  const ws: WorkSheet = {};
+  const merges: XLSXTypes.Range[] = [];
+
+  // Row 0: Title Banner
+  const titleStyle: CellStyle = {
+    fill: { patternType: 'solid', fgColor: { rgb: 'EEF2FF' } },
+    font: { name: DEFAULT_FONT_NAME, sz: 13, bold: true, color: { rgb: '1E293B' } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+    border: THIN_BORDER,
+  };
+  const titleText = `${formatYearMonthLabel(schedule.yearMonth)} 근무표`;
+  for (let c = 0; c < totalCols; c++) {
+    setCell(XLSX, ws, 0, c, {
+      t: 's',
+      v: c === 0 ? titleText : '',
+      s: titleStyle,
+    });
+  }
+  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
+
+  // Row 1 & Row 2: Headers
+  const baseHeaderStyle: CellStyle = {
+    fill: { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } },
+    font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '1E293B' } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+    border: THIN_BORDER,
+  };
+
+  const fixedLeftHeaders = ['연번', '성명', '조'];
+  fixedLeftHeaders.forEach((label, idx) => {
+    setCell(XLSX, ws, 1, idx, { t: 's', v: label, s: baseHeaderStyle });
+    setCell(XLSX, ws, 2, idx, { t: 's', v: '', s: baseHeaderStyle });
+    merges.push({ s: { r: 1, c: idx }, e: { r: 2, c: idx } });
+  });
+
+  weekdays.forEach((w, idx) => {
+    const col = 3 + idx;
+    const dayColor = w.dow === 0 ? 'DC2626' : w.dow === 6 ? '2563EB' : '1E293B';
+    const dayBg = w.dow === 0 ? 'FEF2F2' : w.dow === 6 ? 'EFF6FF' : 'F1F5F9';
+
+    setCell(XLSX, ws, 1, col, {
+      t: 's',
+      v: String(w.day),
+      z: '@',
+      s: {
+        fill: { patternType: 'solid', fgColor: { rgb: dayBg } },
+        font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: dayColor } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: THIN_BORDER,
+        numFmt: '@',
+      },
+    });
+
+    setCell(XLSX, ws, 2, col, {
+      t: 's',
+      v: w.label,
+      z: '@',
+      s: {
+        fill: { patternType: 'solid', fgColor: { rgb: dayBg } },
+        font: { name: DEFAULT_FONT_NAME, sz: 9, bold: true, color: { rgb: dayColor } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: THIN_BORDER,
+        numFmt: '@',
+      },
+    });
+  });
+
+  const rightHeaders: Array<{ label: string; color: string }> = [
+    { label: '근무', color: '4338CA' },
+    { label: '휴무', color: '334155' },
+    { label: '야간', color: '1E293B' },
+  ];
+  rightHeaders.forEach((h, idx) => {
+    const col = 3 + daysInMonth + idx;
+    const style: CellStyle = {
+      fill: { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: h.color } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: THIN_BORDER,
+    };
+    setCell(XLSX, ws, 1, col, { t: 's', v: h.label, s: style });
+    setCell(XLSX, ws, 2, col, { t: 's', v: '', s: style });
+    merges.push({ s: { r: 1, c: col }, e: { r: 2, c: col } });
+  });
+
+  // Staff Rows
+  schedule.staff.forEach((staff, sIdx) => {
+    const r = 3 + sIdx;
+    const groupTheme = getGroupHexTheme(staff.group);
+    const displayName = formatStaffNameWithRedCount(staff, daysInMonth);
+
+    setCell(XLSX, ws, r, 0, {
+      t: 'n',
+      v: staff.id,
+      s: {
+        fill: { patternType: 'solid', fgColor: { rgb: groupTheme.headerBg } },
+        font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '1E293B' } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: THIN_BORDER,
+      },
+    });
+
+    setCell(XLSX, ws, r, 1, {
+      t: 's',
+      v: displayName,
+      z: '@',
+      s: {
+        fill: { patternType: 'solid', fgColor: { rgb: groupTheme.headerBg } },
+        font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '0F172A' } },
+        alignment: { horizontal: 'left', vertical: 'center' },
+        border: THIN_BORDER,
+        numFmt: '@',
+      },
+    });
+
+    setCell(XLSX, ws, r, 2, {
+      t: 's',
+      v: staff.group,
+      z: '@',
+      s: {
+        fill: { patternType: 'solid', fgColor: { rgb: groupTheme.headerBg } },
+        font: { name: DEFAULT_FONT_NAME, sz: 9, bold: true, color: { rgb: '1E293B' } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: THIN_BORDER,
+        numFmt: '@',
+      },
+    });
+
+    let work = 0;
+    let off = 0;
+    let night = 0;
+
+    for (let d = 0; d < daysInMonth; d++) {
+      const parsed = parseShift(staff.shifts[d]);
+      if (parsed.isOff) {
+        off++;
+      } else {
+        work++;
+        if (parsed.label === '야') night++;
+      }
+
+      setCell(XLSX, ws, r, 3 + d, {
+        t: 's',
+        v: parsed.isOff ? '' : parsed.label,
+        z: '@',
+        s: getShiftExcelStyle(parsed, staff.group),
+      });
+    }
+
+    const metricStyle = (color: string, bold = true): CellStyle => ({
+      fill: { patternType: 'solid', fgColor: { rgb: 'F8FAFC' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold, color: { rgb: color } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: THIN_BORDER,
+    });
+
+    setCell(XLSX, ws, r, 3 + daysInMonth, { t: 'n', v: work, s: metricStyle('4338CA', true) });
+    setCell(XLSX, ws, r, 3 + daysInMonth + 1, { t: 'n', v: off, s: metricStyle('475569', false) });
+    setCell(XLSX, ws, r, 3 + daysInMonth + 2, { t: 'n', v: night, s: metricStyle('1E293B', true) });
+  });
+
+  // Last Row: 일별 출근(야간)
+  const summaryLabelStyle: CellStyle = {
+    fill: { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } },
+    font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '1E293B' } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+    border: SUMMARY_BORDER,
+    numFmt: '@',
+  };
+  for (let c = 0; c < 3; c++) {
+    setCell(XLSX, ws, summaryRowIdx, c, {
+      t: 's',
+      v: c === 0 ? '일별 출근(야간)' : '',
+      z: '@',
+      s: summaryLabelStyle,
+    });
+  }
+  merges.push({ s: { r: summaryRowIdx, c: 0 }, e: { r: summaryRowIdx, c: 2 } });
+
+  dailyTotals.forEach((t, idx) => {
+    const col = 3 + idx;
+    const text = `${t.working - t.night}(${t.night})`;
+    setCell(XLSX, ws, summaryRowIdx, col, {
+      t: 's',
+      v: text,
+      z: '@',
+      s: {
+        fill: { patternType: 'solid', fgColor: { rgb: 'F1F5F9' } },
+        font: { name: DEFAULT_FONT_NAME, sz: 9, bold: true, color: { rgb: '0F172A' } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: SUMMARY_BORDER,
+        numFmt: '@',
+      },
+    });
+  });
+
+  const summaryRightStyle: CellStyle = {
+    fill: { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } },
+    font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '475569' } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+    border: SUMMARY_BORDER,
+    numFmt: '@',
+  };
+  for (let i = 0; i < 3; i++) {
+    const col = 3 + daysInMonth + i;
+    setCell(XLSX, ws, summaryRowIdx, col, {
+      t: 's',
+      v: i === 0 ? '합계' : '',
+      z: '@',
+      s: summaryRightStyle,
+    });
+  }
+  merges.push({
+    s: { r: summaryRowIdx, c: 3 + daysInMonth },
+    e: { r: summaryRowIdx, c: 3 + daysInMonth + 2 },
+  });
+
+  ws['!ref'] = XLSX.utils.encode_range({
+    s: { r: 0, c: 0 },
+    e: { r: totalRows - 1, c: totalCols - 1 },
+  });
+  ws['!merges'] = merges;
+
+  ws['!cols'] = [
+    { wch: 6 },
+    { wch: 13 },
+    { wch: 7 },
+    ...weekdays.map(() => ({ wch: 7.5 })),
+    { wch: 6.5 },
+    { wch: 6.5 },
+    { wch: 6.5 },
+  ];
+
+  ws['!rows'] = [
+    { hpt: 28 },
+    { hpt: 20 },
+    { hpt: 19 },
+    ...schedule.staff.map(() => ({ hpt: 22 })),
+    { hpt: 24 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const sheetName = formatYearMonthLabel(schedule.yearMonth).slice(0, 31);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  return { XLSX, wb };
+}
+
+export async function exportScheduleToXlsx(schedule: MonthlySchedule): Promise<void> {
+  const { XLSX, wb } = await buildScheduleWorkbook(schedule);
+  const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  const blob = new Blob([arrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerDownload(blob, `근무표_${schedule.yearMonth}.xlsx`);
+}

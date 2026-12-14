@@ -10,6 +10,7 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Lock,
   LogIn,
   LogOut,
@@ -42,6 +43,7 @@ import {
   getDefaultGroupByStaffId,
   getMonthWeekdays,
   getStaffBaseName,
+  isPersonalLeaveShift,
   parseShift,
   SHIFT_PRESETS,
   STAFF_GROUPS,
@@ -55,6 +57,7 @@ import type {
   StaffScheduleRow,
 } from '../types/schedule.ts';
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
+import { exportScheduleToCsv, exportScheduleToXlsx } from '../utils/exportSchedule.ts';
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -241,6 +244,9 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
         if (parsed.isOff) {
           off++;
+          consecutiveWork = 0;
+        } else if (isPersonalLeaveShift(parsed)) {
+          work++;
           consecutiveWork = 0;
         } else {
           work++;
@@ -692,31 +698,17 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   };
 
   const handleExportCsv = () => {
-    const toCsvPlainText = (val: string): string => {
-      if (!val) return '""';
-      const escaped = val.replace(/"/g, '""');
-      return `"=""${escaped}"""`;
-    };
-    const header = ['연번', '성명', '조', ...weekdays.map((w) => `${w.day}일(${w.label})`)];
-    const lines = [header.join(',')];
-    draft.staff.forEach((s) => {
-      const displayName = formatStaffNameWithRedCount(s, daysInMonth);
-      const cells = [
-        String(s.id),
-        `"${displayName.replace(/"/g, '""')}"`,
-        `"${s.group}"`,
-        ...weekdays.map((w) => toCsvPlainText(s.shifts[w.day - 1] || '')),
-      ];
-      lines.push(cells.join(','));
-    });
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `근무표_${draft.yearMonth}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    exportScheduleToCsv(draft);
     onShowToast(`${draft.yearMonth} CSV 파일을 다운로드했습니다.`);
+  };
+
+  const handleExportXlsx = async () => {
+    try {
+      await exportScheduleToXlsx(draft);
+      onShowToast(`${draft.yearMonth} Excel(XLSX) 파일을 다운로드했습니다.`);
+    } catch {
+      onShowToast('Excel(XLSX) 파일 생성 중 오류가 발생했습니다.');
+    }
   };
 
   const handleExportJson = () => {
@@ -913,6 +905,14 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
               <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportXlsx}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>XLSX (색상 유지)</span>
             </button>
             <button
               type="button"
@@ -1285,7 +1285,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <tr className="bg-slate-100 font-bold text-slate-700 sticky bottom-0 z-10">
                 <td
                   colSpan={2}
-                  title="주간·호실 등 야간 제외 출근 인원 (야간 인원)"
+                  title="주간·호실 등 야간 제외 출근 인원 (야간 인원) · 주(남색) 개인휴가 제외"
                   className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow"
                 >
                   일별 출근(야간)
@@ -1293,7 +1293,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 {dailyTotals.map((t, idx) => (
                   <td
                     key={`tot-${idx}`}
-                    title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 ${t.working}명)`}
+                    title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 출근 ${t.working}명, 주·남색 개인휴가 제외)`}
                     className="border border-slate-300 px-1 py-1.5 text-center text-[11px]"
                   >
                     <div className="text-slate-900">{t.working - t.night}</div>

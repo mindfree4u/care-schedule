@@ -5,6 +5,7 @@ import {
   formatYearMonthLabel,
   getDaysInYearMonth,
   getMonthWeekdays,
+  isPersonalLeaveShift,
   parseShift,
 } from '../utils/scheduleHelpers.ts';
 import type { MonthlySchedule, ParsedShift, StaffScheduleRow } from '../types/schedule.ts';
@@ -41,7 +42,8 @@ export const DailyView: React.FC<DailyViewProps> = ({
 
     schedule.staff.forEach((staff) => {
       const parsed = parseShift(staff.shifts[safeDay - 1]);
-      if (parsed.isOff) totalOff++;
+      const isLeave = isPersonalLeaveShift(parsed);
+      if (parsed.isOff || isLeave) totalOff++;
       else totalWorking++;
 
       if (q && !staff.name.toLowerCase().includes(q) && !String(staff.id).includes(q) && !staff.group.includes(q)) {
@@ -49,7 +51,7 @@ export const DailyView: React.FC<DailyViewProps> = ({
       }
 
       const item = { staff, parsed };
-      if (parsed.isOff) offShift.push(item);
+      if (parsed.isOff || isLeave) offShift.push(item);
       else if (parsed.label === '주') dayShift.push(item);
       else if (parsed.label === '야') nightShift.push(item);
       else unitShift.push(item);
@@ -89,7 +91,7 @@ export const DailyView: React.FC<DailyViewProps> = ({
     },
     {
       key: 'offShift',
-      title: '휴무자',
+      title: '휴무 · 개인휴가',
       icon: <Bed className="w-4 h-4 text-slate-400" />,
       headerClass: 'bg-slate-100 border-slate-200 text-slate-700',
       items: categorized.offShift,
