@@ -152,7 +152,7 @@ export const DailyView: React.FC<DailyViewProps> = ({
               ))}
             </select>
             <p className="text-xs text-slate-500 mt-1 tabular-nums">
-              총 출근 {categorized.totalWorking}명 (주간 {categorized.dayShift.length} · 야간 {categorized.nightShift.length} · 호실 {categorized.unitShift.length}) · 휴무 {categorized.totalOff}명
+              총 출근 {categorized.totalWorking}명 (주간: {categorized.dayShift.length + categorized.unitShift.length}, 야간 {categorized.nightShift.length}) · 휴무 {categorized.totalOff}명
             </p>
           </div>
 
