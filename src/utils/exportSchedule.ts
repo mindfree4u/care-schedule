@@ -28,7 +28,10 @@ const GROUP_HEX_THEMES: Record<StaffGroup, GroupHexTheme> = {
   '3조': { headerBg: 'A7F3D0', cellBg: 'D7FAE9' },
   '4조': { headerBg: 'BAE6FD', cellBg: 'DCF3FE' },
   '5조': { headerBg: 'FED7AA', cellBg: 'FFEDD9' },
-  '6조': { headerBg: 'E9D5FF', cellBg: 'F5ECFF' },
+  '야간조': { headerBg: 'E9D5FF', cellBg: 'F5ECFF' },
+  '팀장': { headerBg: 'FDE68A', cellBg: 'FEF3C7' },
+  '부팀장': { headerBg: '99F6E4', cellBg: 'CCFBF1' },
+  '주간조': { headerBg: 'A5F3FC', cellBg: 'CFFAFE' },
   '기타': { headerBg: 'E2E8F0', cellBg: 'EDF1F6' },
 };
 

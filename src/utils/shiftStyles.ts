@@ -45,12 +45,33 @@ export function getGroupTheme(group: StaffGroup): GroupTheme {
         badge: 'bg-orange-100 text-orange-950 border border-orange-300',
         dot: 'bg-orange-400',
       };
-    case '6조':
+    case '야간조':
       return {
         bgCell: 'bg-purple-200/45',
         bgHeader: 'bg-purple-200',
         badge: 'bg-purple-100 text-purple-950 border border-purple-300',
         dot: 'bg-purple-400',
+      };
+    case '팀장':
+      return {
+        bgCell: 'bg-amber-200/50',
+        bgHeader: 'bg-amber-200',
+        badge: 'bg-amber-100 text-amber-950 border border-amber-300',
+        dot: 'bg-amber-500',
+      };
+    case '부팀장':
+      return {
+        bgCell: 'bg-teal-200/45',
+        bgHeader: 'bg-teal-200',
+        badge: 'bg-teal-100 text-teal-950 border border-teal-300',
+        dot: 'bg-teal-500',
+      };
+    case '주간조':
+      return {
+        bgCell: 'bg-cyan-200/45',
+        bgHeader: 'bg-cyan-200',
+        badge: 'bg-cyan-100 text-cyan-950 border border-cyan-300',
+        dot: 'bg-cyan-500',
       };
     case '기타':
     default:

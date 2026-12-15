@@ -694,7 +694,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         group: getDefaultGroupByStaffId(r.id),
       }))
     );
-    onShowToast('연번 기준(1~6조·기타)으로 조가 일괄 배정되었습니다. 저장을 눌러 확정하세요.');
+    onShowToast('연번 기준(1~5조·야간조·팀장·부팀장·주간조·기타)으로 조가 일괄 배정되었습니다. 저장을 눌러 확정하세요.');
   };
 
   const handleExportCsv = () => {

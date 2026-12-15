@@ -137,7 +137,7 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
                     if (firstMatch) onSelectStaff(firstMatch.id);
                   }
                 }}
-                placeholder="이름, 번호 또는 조 검색 (예: 김정순, 15)"
+                placeholder="이름, 번호 또는 조 검색"
                 className="w-full min-h-[44px] pl-9 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-colors"
               />
               {searchQuery && (

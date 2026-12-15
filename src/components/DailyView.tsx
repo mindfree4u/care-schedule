@@ -97,10 +97,17 @@ export const DailyView: React.FC<DailyViewProps> = ({
   const groups = [
     {
       key: 'dayShift',
-      title: '주간 근무 (주)',
+      title: '팀장·부팀장(주)',
       icon: <Sun className="w-4 h-4 text-amber-500" />,
       headerClass: 'bg-sky-50 border-sky-200 text-sky-950',
       items: categorized.dayShift,
+    },
+    {
+      key: 'unitShift',
+      title: '주간 근무(담당호실)',
+      icon: <DoorOpen className="w-4 h-4 text-emerald-600" />,
+      headerClass: 'bg-emerald-50 border-emerald-200 text-emerald-950',
+      items: categorized.unitShift,
     },
     {
       key: 'nightShift',
@@ -108,13 +115,6 @@ export const DailyView: React.FC<DailyViewProps> = ({
       icon: <Moon className="w-4 h-4 text-indigo-500" />,
       headerClass: 'bg-slate-100 border-slate-200 text-slate-900',
       items: categorized.nightShift,
-    },
-    {
-      key: 'unitShift',
-      title: '근무자별 호실 · 기타',
-      icon: <DoorOpen className="w-4 h-4 text-emerald-600" />,
-      headerClass: 'bg-emerald-50 border-emerald-200 text-emerald-950',
-      items: categorized.unitShift,
     },
     {
       key: 'offShift',

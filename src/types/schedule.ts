@@ -1,4 +1,14 @@
-export type StaffGroup = '1조' | '2조' | '3조' | '4조' | '5조' | '6조' | '기타';
+export type StaffGroup =
+  | '1조'
+  | '2조'
+  | '3조'
+  | '4조'
+  | '5조'
+  | '야간조'
+  | '팀장'
+  | '부팀장'
+  | '주간조'
+  | '기타';
 
 export type ShiftHighlight = 'red' | 'blue' | 'slash' | null;
 

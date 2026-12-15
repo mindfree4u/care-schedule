@@ -10,7 +10,18 @@ import type {
 
 export const WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
-export const STAFF_GROUPS: StaffGroup[] = ['1조', '2조', '3조', '4조', '5조', '6조', '기타'];
+export const STAFF_GROUPS: StaffGroup[] = [
+  '1조',
+  '2조',
+  '3조',
+  '4조',
+  '5조',
+  '야간조',
+  '팀장',
+  '부팀장',
+  '주간조',
+  '기타',
+];
 
 export function getDefaultGroupByStaffId(id: number): StaffGroup {
   if (id >= 1 && id <= 3) return '1조';
@@ -18,11 +29,17 @@ export function getDefaultGroupByStaffId(id: number): StaffGroup {
   if (id >= 7 && id <= 9) return '3조';
   if (id >= 10 && id <= 12) return '4조';
   if (id >= 13 && id <= 15) return '5조';
-  if (id >= 16 && id <= 17) return '6조';
+  if (id >= 16 && id <= 17) return '야간조';
+  if (id === 18) return '팀장';
+  if (id === 19) return '부팀장';
+  if (id >= 20 && id <= 23) return '주간조';
   return '기타';
 }
 
 export function normalizeStaffGroup(group: unknown, staffId: number): StaffGroup {
+  if (group === '기타' && staffId >= 18 && staffId <= 23) {
+    return getDefaultGroupByStaffId(staffId);
+  }
   if (typeof group === 'string' && (STAFF_GROUPS as readonly string[]).includes(group)) {
     return group as StaffGroup;
   }
@@ -183,7 +200,17 @@ export function generateAutoRotationStaff(
 
   return staffList.map((staff, idx) => {
     const shifts = new Array<string>(days).fill('');
-    if (staff.group === '기타') {
+    if (staff.group === '야간조') {
+      const phase = idx % 3;
+      for (let d = 0; d < days; d++) {
+        shifts[d] = (d + phase) % 3 === 2 ? '' : '야';
+      }
+    } else if (staff.group === '팀장' || staff.group === '부팀장') {
+      for (let d = 0; d < days; d++) {
+        const dow = (startDow + d) % 7;
+        shifts[d] = dow === 0 || dow === 6 ? '' : '주';
+      }
+    } else if (staff.group === '주간조' || staff.group === '기타') {
       const unitCode = grayUnits[idx % grayUnits.length];
       for (let d = 0; d < days; d++) {
         const dow = (startDow + d) % 7;
@@ -319,49 +346,49 @@ export const SEED_DECEMBER_2026: MonthlySchedule = {
     {
       id: 16,
       name: '손영수',
-      group: '6조',
+      group: '야간조',
       shifts: ['야', '', '야', '', '야', '야', '', '야', '', '', '야', '야', '', '야', '야', '', '', '주|blue', '야', '', '야', '야', '', '주|blue', '야', '야', '', '야', '', '야', '야'],
     },
     {
       id: 17,
       name: '서지영',
-      group: '6조',
+      group: '야간조',
       shifts: ['', '야|red', '', '야', '', '야|red', '야', '', '야|red', '야', '', '주|blue', '야', '야', '', '야|red', '야', '', '야', '야', '', '야|red', '야', '', '야', '야', '', '', '야|red', '', '야'],
     },
     {
       id: 18,
       name: '형규순',
-      group: '기타',
+      group: '팀장',
       shifts: ['주', '주', '', '주', '', '주', '주', '', '주', '주', '', '주', '주', '', '', '', '', '주', '주|blue', '주', '주', '주', '', '', '주', '주', '', '주', '주', '주', '주'],
     },
     {
       id: 19,
       name: '조준의',
-      group: '기타',
+      group: '부팀장',
       shifts: ['주', '', '주', '', '주', '주', '', '주', '', '주', '주', '주', '주', '', '', '', '', '', '주', '주', '주', '', '', '', '', '', '', '', '주', '주', '주'],
     },
     {
       id: 20,
       name: '김연정',
-      group: '기타',
+      group: '주간조',
       shifts: ['3-4', '', '12-14', '1-2', '', '주|blue', '10-11', '12-14', '10-11', '', '3-4', '', '1-2', '10-11', '3-4', '', '5-7', '3-4', '3-4', '', '5-7', '10-11', '5-7', '', '10-11', '5-7', '', '', '8-9', '12-14', '10-11'],
     },
     {
       id: 21,
       name: '홍예주',
-      group: '기타',
+      group: '주간조',
       shifts: ['1-2', '5-7', '', '3-4', '8-9', '5-7', '', '10-11', '10-11', '3-4', '', '', '1-2', '5-7', '8-9', '', '10-11', '5-7', '8-9', '', '1-2', '8-9', '12-14', '', '3-4', '12-14', '', '', '8-9', '12-14', '1-2'],
     },
     {
       id: 22,
       name: '정훈기',
-      group: '기타',
+      group: '주간조',
       shifts: ['9-12-14', '9-12-14', '9-12-14', '9-12-14', '', '', '9-12-14', '', '9-12-14', '12-14', '9-12-14', '', '9-12-14', '12-14', '12-14', '', '9-12-14', '9-12-14', '12-14', '', '9-12-14', '12-14', '', '9-12-14', '9-12-14', '', '9-12-14', '9-12-14', '', '12-14', '9-12-14'],
     },
     {
       id: 23,
       name: '정상현',
-      group: '기타',
+      group: '주간조',
       shifts: ['9-12-14', '9-12-14', '', '9-12-14', '9-12-14', '', '9-12-14', '12-14', '9-12-14', '', '9-12-14', '12-14', '9-12-14', '', '', '12-14', '9-12-14', '9-12-14', '', '12-14', '12-14', '', '12-14', '9-12-14', '9-12-14', '', '9-12-14', '12-14', '12-14', '', '9-12-14'],
     },
   ],
