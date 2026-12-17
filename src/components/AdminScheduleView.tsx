@@ -17,7 +17,7 @@ import {
   Paintbrush,
   Pencil,
   Plus,
-  Repeat,
+  // Repeat,
   RotateCcw,
   Save,
   Send,
@@ -40,7 +40,7 @@ import {
   formatStaffNameWithRedCount,
   formatYearMonthLabel,
   getDaysInYearMonth,
-  getDefaultGroupByStaffId,
+  // getDefaultGroupByStaffId,
   getMonthWeekdays,
   getStaffBaseName,
   isPersonalLeaveShift,
@@ -147,7 +147,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showRosterModal, setShowRosterModal] = useState(false);
-  const [showPatternModal, setShowPatternModal] = useState(false);
+  // const [showPatternModal, setShowPatternModal] = useState(false);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
   const [inspectCell, setInspectCell] = useState<{ staffId: number; day: number } | null>(null);
 
@@ -164,10 +164,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [createStatus, setCreateStatus] = useState<MonthStatus>('draft');
   const [creatingMonth, setCreatingMonth] = useState(false);
 
-  const [patternStaffId, setPatternStaffId] = useState<number>(currentSchedule.staff[0]?.id ?? 1);
-  const [patternText, setPatternText] = useState('8-9, 야, 휴무, 휴무');
-  const [patternStartDay, setPatternStartDay] = useState(1);
-  const [patternEndDay, setPatternEndDay] = useState(getDaysInYearMonth(currentSchedule.yearMonth));
+  // const [patternStaffId, setPatternStaffId] = useState<number>(currentSchedule.staff[0]?.id ?? 1);
+  // const [patternText, setPatternText] = useState('8-9, 야, 휴무, 휴무');
+  // const [patternStartDay, setPatternStartDay] = useState(1);
+  // const [patternEndDay, setPatternEndDay] = useState(getDaysInYearMonth(currentSchedule.yearMonth));
 
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffGroup, setNewStaffGroup] = useState<StaffGroup>('기타');
@@ -202,9 +202,9 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     setDraft(currentSchedule);
     setUndoStack([]);
     setDirty(false);
-    setPatternStaffId(currentSchedule.staff[0]?.id ?? 1);
-    setPatternStartDay(1);
-    setPatternEndDay(getDaysInYearMonth(currentSchedule.yearMonth));
+    // setPatternStaffId(currentSchedule.staff[0]?.id ?? 1);
+    // setPatternStartDay(1);
+    // setPatternEndDay(getDaysInYearMonth(currentSchedule.yearMonth));
     setCopySourceYm(currentSchedule.yearMonth);
   }, [currentSchedule]);
 
@@ -547,14 +547,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     );
   };
 
-  const handleSaveSchedule = async (overrideStatus?: MonthStatus) => {
+  const handleSaveSchedule = async (overrideStatus?: MonthStatus): Promise<boolean> => {
     setSaving(true);
     try {
       await onSaveSchedule(draft, overrideStatus);
       setDirty(false);
       setUndoStack([]);
+      return true;
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : '저장에 실패했습니다.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -597,36 +599,36 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     }
   };
 
-  const handleApplyPatternFill = (e: React.FormEvent) => {
-    e.preventDefault();
-    const tokens = patternText
-      .split(',')
-      .map((t) => t.trim())
-      .filter((_, idx, arr) => arr.length > 0 && idx >= 0);
-
-    if (tokens.length === 0) {
-      onShowToast('반복할 근무 패턴을 입력해주세요.');
-      return;
-    }
-
-    const sDay = Math.max(1, Math.min(daysInMonth, patternStartDay));
-    const eDay = Math.max(sDay, Math.min(daysInMonth, patternEndDay));
-
-    pushUndoAndMutate((rows) =>
-      rows.map((r) => {
-        if (r.id !== patternStaffId) return r;
-        const nextShifts = [...r.shifts];
-        for (let d = sDay; d <= eDay; d++) {
-          const token = tokens[(d - sDay) % tokens.length];
-          nextShifts[d - 1] = token === '휴무' || token === '-' ? '' : token;
-        }
-        return { ...r, shifts: nextShifts };
-      })
-    );
-
-    setShowPatternModal(false);
-    onShowToast('패턴이 적용되었습니다. 저장을 눌러 확정하세요.');
-  };
+  // const handleApplyPatternFill = (e: React.FormEvent) => {
+  //   e.preventDefault();
+  //   const tokens = patternText
+  //     .split(',')
+  //     .map((t) => t.trim())
+  //     .filter((_, idx, arr) => arr.length > 0 && idx >= 0);
+  //
+  //   if (tokens.length === 0) {
+  //     onShowToast('반복할 근무 패턴을 입력해주세요.');
+  //     return;
+  //   }
+  //
+  //   const sDay = Math.max(1, Math.min(daysInMonth, patternStartDay));
+  //   const eDay = Math.max(sDay, Math.min(daysInMonth, patternEndDay));
+  //
+  //   pushUndoAndMutate((rows) =>
+  //     rows.map((r) => {
+  //       if (r.id !== patternStaffId) return r;
+  //       const nextShifts = [...r.shifts];
+  //       for (let d = sDay; d <= eDay; d++) {
+  //         const token = tokens[(d - sDay) % tokens.length];
+  //         nextShifts[d - 1] = token === '휴무' || token === '-' ? '' : token;
+  //       }
+  //       return { ...r, shifts: nextShifts };
+  //     })
+  //   );
+  //
+  //   setShowPatternModal(false);
+  //   onShowToast('패턴이 적용되었습니다. 저장을 눌러 확정하세요.');
+  // };
 
   const handleClearRow = (staffId: number, staffName: string) => {
     pushUndoAndMutate((rows) =>
@@ -672,15 +674,15 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     pushUndoAndMutate((rows) => rows.filter((r) => r.id !== staffId));
   };
 
-  const handleAssignDefaultGroupsById = () => {
-    pushUndoAndMutate((rows) =>
-      rows.map((r) => ({
-        ...r,
-        group: getDefaultGroupByStaffId(r.id),
-      }))
-    );
-    onShowToast('연번 기준(1~5조·야간조·팀장·부팀장·주간조·기타)으로 조가 일괄 배정되었습니다. 저장을 눌러 확정하세요.');
-  };
+  // const handleAssignDefaultGroupsById = () => {
+  //   pushUndoAndMutate((rows) =>
+  //     rows.map((r) => ({
+  //       ...r,
+  //       group: getDefaultGroupByStaffId(r.id),
+  //     }))
+  //   );
+  //   onShowToast('연번 기준(1~5조·야간조·팀장·부팀장·주간조·기타)으로 조가 일괄 배정되었습니다. 저장을 눌러 확정하세요.');
+  // };
 
   // const handleExportCsv = () => {
   //   exportScheduleToCsv(draft);
@@ -866,14 +868,14 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <Users className="w-3.5 h-3.5" />
               <span>근무자·조 관리</span>
             </button>
-            <button
+            {/* <button
               type="button"
               onClick={() => setShowPatternModal(true)}
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Repeat className="w-3.5 h-3.5" />
               <span>패턴 자동 채우기</span>
-            </button>
+            </button> */}
             <button
               type="button"
               onClick={handleUndo}
@@ -1119,7 +1121,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[36px] z-30 bg-slate-200 border border-slate-300 px-2 py-2 text-center font-bold text-slate-800 min-w-[116px] sticky-col-shadow"
+                  className="sticky left-[36px] z-30 bg-slate-200 border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800 min-w-[90px] sticky-col-shadow"
                 >
                   성명 / 행 도구
                 </th>
@@ -1181,16 +1183,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800`}>
                       {staff.id}
                     </td>
-                    <td className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 py-1.5 text-left font-bold text-slate-900 sticky-col-shadow`}>
-                      <div className="flex items-center justify-between gap-1.5">
+                    <td className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-1.5 text-left font-bold text-slate-900 sticky-col-shadow`}>
+                      <div className="flex items-center justify-between gap-1">
                         <span
-                          className="truncate max-w-[78px]"
+                          className="truncate max-w-[68px]"
                           title={`${displayName} · 붉은색 강조 ${redCount}회`}
                         >
                           {displayName}
                         </span>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
+                        <div className="flex items-center shrink-0">
+                          {/* <button
                             type="button"
                             title="이 직원 패턴 채우기"
                             onClick={() => {
@@ -1200,7 +1202,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                             className="p-1 rounded hover:bg-black/10 text-slate-700"
                           >
                             <Repeat className="w-3 h-3" />
-                          </button>
+                          </button> */}
                           <button
                             type="button"
                             title="이 행 모두 휴무로 비우기"
@@ -1451,7 +1453,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         </div>
       )}
 
-      {/* Pattern Auto-Fill Modal */}
+      {/* Pattern Auto-Fill Modal
       {showPatternModal && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
@@ -1562,7 +1564,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             </div>
           </form>
         </div>
-      )}
+      )} */}
 
       {/* Staff Roster Management Modal */}
       {showRosterModal && (
@@ -1663,20 +1665,27 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               })}
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-              <button
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-center gap-2">
+              {/* <button
                 type="button"
                 onClick={handleAssignDefaultGroupsById}
                 className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold"
               >
                 연번 기준 조 일괄 적용
-              </button>
+              </button> */}
               <button
                 type="button"
-                onClick={() => setShowRosterModal(false)}
-                className="min-h-[42px] px-5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                disabled={saving}
+                onClick={async () => {
+                  if (dirty) {
+                    const ok = await handleSaveSchedule();
+                    if (!ok) return;
+                  }
+                  setShowRosterModal(false);
+                }}
+                className="min-h-[42px] px-8 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold"
               >
-                완료 (저장 버튼으로 확정)
+                {saving ? '저장 중...' : '저장'}
               </button>
             </div>
           </div>
