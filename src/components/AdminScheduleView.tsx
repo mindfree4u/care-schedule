@@ -6,7 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  Download,
+  // Download,
   Eraser,
   Eye,
   EyeOff,
@@ -57,7 +57,7 @@ import type {
   StaffScheduleRow,
 } from '../types/schedule.ts';
 import { getGroupTheme, getShiftVisualStyle } from '../utils/shiftStyles.ts';
-import { exportScheduleToCsv, exportScheduleToXlsx } from '../utils/exportSchedule.ts';
+import { /* exportScheduleToCsv, */ exportScheduleToXlsx } from '../utils/exportSchedule.ts';
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -140,7 +140,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const [editMode, setEditMode] = useState<'brush' | 'inspect'>('brush');
+  const [editMode, setEditMode] = useState<'brush' | 'inspect'>('inspect');
   const [brushCode, setBrushCode] = useState<string>('야');
   const [customBrushCode, setCustomBrushCode] = useState<string>('');
   const [brushHighlight, setBrushHighlight] = useState<ShiftHighlight>(null);
@@ -697,10 +697,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     onShowToast('연번 기준(1~5조·야간조·팀장·부팀장·주간조·기타)으로 조가 일괄 배정되었습니다. 저장을 눌러 확정하세요.');
   };
 
-  const handleExportCsv = () => {
-    exportScheduleToCsv(draft);
-    onShowToast(`${draft.yearMonth} CSV 파일을 다운로드했습니다.`);
-  };
+  // const handleExportCsv = () => {
+  //   exportScheduleToCsv(draft);
+  //   onShowToast(`${draft.yearMonth} CSV 파일을 다운로드했습니다.`);
+  // };
 
   const handleExportXlsx = async () => {
     try {
@@ -719,7 +719,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     a.download = `근무표_${draft.yearMonth}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    onShowToast(`${draft.yearMonth} JSON 백업을 다운로드했습니다.`);
+    onShowToast(`${draft.yearMonth} 일정표 백업 파일을 다운로드했습니다.`);
   };
 
   const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -898,21 +898,21 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <RotateCcw className="w-3.5 h-3.5" />
               <span>실행 취소 ({undoStack.length})</span>
             </button>
-            <button
+            {/* <button
               type="button"
               onClick={handleExportCsv}
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>CSV</span>
-            </button>
+            </button> */}
             <button
               type="button"
               onClick={handleExportXlsx}
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>XLSX (색상 유지)</span>
+              <span>엑셀로 다운로드</span>
             </button>
             <button
               type="button"
@@ -920,7 +920,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Copy className="w-3.5 h-3.5" />
-              <span>JSON 백업</span>
+              <span>일정표 백업</span>
             </button>
             <button
               type="button"
@@ -928,7 +928,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>JSON 불러오기</span>
+              <span>일정표 불러오기</span>
             </button>
             <input
               ref={fileInputRef}
@@ -986,6 +986,15 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             <div className="inline-flex rounded-lg bg-slate-100 p-1 text-xs">
               <button
                 type="button"
+                onClick={() => setEditMode('inspect')}
+                className={`px-3 py-1.5 rounded-md font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  editMode === 'inspect' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <span>셀 개별 편집</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setEditMode('brush')}
                 className={`px-3 py-1.5 rounded-md font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                   editMode === 'brush' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'
@@ -993,15 +1002,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               >
                 <Paintbrush className="w-3.5 h-3.5" />
                 <span>빠른 찍기(드래그)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditMode('inspect')}
-                className={`px-3 py-1.5 rounded-md font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  editMode === 'inspect' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                <span>셀 개별 편집</span>
               </button>
             </div>
             <span className="text-xs text-slate-500 hidden sm:inline">

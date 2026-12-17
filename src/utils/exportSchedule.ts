@@ -448,13 +448,13 @@ export async function buildScheduleWorkbook(schedule: MonthlySchedule) {
   ws['!merges'] = merges;
 
   ws['!cols'] = [
+    { wch: 5.5 },
+    { wch: 12 },
+    { wch: 6.5 },
+    ...weekdays.map(() => ({ wch: 7.2 })),
     { wch: 6 },
-    { wch: 13 },
-    { wch: 7 },
-    ...weekdays.map(() => ({ wch: 7.5 })),
-    { wch: 6.5 },
-    { wch: 6.5 },
-    { wch: 6.5 },
+    { wch: 6 },
+    { wch: 6 },
   ];
 
   ws['!rows'] = [
@@ -465,16 +465,65 @@ export async function buildScheduleWorkbook(schedule: MonthlySchedule) {
     { hpt: 24 },
   ];
 
+  ws['!margins'] = {
+    left: 0.25,
+    right: 0.25,
+    top: 0.35,
+    bottom: 0.35,
+    header: 0.15,
+    footer: 0.15,
+  };
+
   const wb = XLSX.utils.book_new();
   const sheetName = formatYearMonthLabel(schedule.yearMonth).slice(0, 31);
   XLSX.utils.book_append_sheet(wb, ws, sheetName);
   return { XLSX, wb };
 }
 
-export async function exportScheduleToXlsx(schedule: MonthlySchedule): Promise<void> {
+function applyA3LandscapePrintSetup(XLSX: typeof XLSXTypes, rawBuffer: ArrayBuffer): Uint8Array {
+  const inputBytes = new Uint8Array(rawBuffer);
+  try {
+    const cfb = XLSX.CFB.read(inputBytes, { type: 'array' });
+    const entry = XLSX.CFB.find(cfb, '/xl/worksheets/sheet1.xml');
+    if (!entry || !entry.content) return inputBytes;
+
+    let xml = new TextDecoder().decode(Uint8Array.from(entry.content));
+
+    if (!/<sheetPr\b/.test(xml)) {
+      xml = xml.replace(/<dimension\b/, '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension');
+    }
+    if (!/<printOptions\b/.test(xml)) {
+      xml = xml.replace(/<pageMargins\b/, '<printOptions horizontalCentered="1"/><pageMargins');
+    }
+    if (!/<pageSetup\b/.test(xml)) {
+      xml = xml.replace(
+        /(<pageMargins[^>]*\/>)/,
+        '$1<pageSetup paperSize="8" orientation="landscape" fitToWidth="1" fitToHeight="1"/>'
+      );
+    }
+
+    const encoded = new TextEncoder().encode(xml);
+    entry.content = encoded;
+    entry.size = encoded.length;
+
+    const out = XLSX.CFB.write(cfb, { type: 'array', fileType: 'zip' }) as ArrayLike<number> | ArrayBuffer;
+    return out instanceof ArrayBuffer ? new Uint8Array(out) : Uint8Array.from(out);
+  } catch {
+    return inputBytes;
+  }
+}
+
+export async function buildStyledXlsxBytes(schedule: MonthlySchedule): Promise<Uint8Array> {
   const { XLSX, wb } = await buildScheduleWorkbook(schedule);
   const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-  const blob = new Blob([arrayBuffer], {
+  return applyA3LandscapePrintSetup(XLSX, arrayBuffer);
+}
+
+export async function exportScheduleToXlsx(schedule: MonthlySchedule): Promise<void> {
+  const bytes = await buildStyledXlsxBytes(schedule);
+  const safeCopy = new Uint8Array(bytes.byteLength);
+  safeCopy.set(bytes);
+  const blob = new Blob([safeCopy.buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   triggerDownload(blob, `근무표_${schedule.yearMonth}.xlsx`);
