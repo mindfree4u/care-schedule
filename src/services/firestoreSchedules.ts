@@ -320,6 +320,30 @@ export async function deleteMonthInFirestore(yearMonth: string): Promise<void> {
   }
 }
 
+export async function recreateMonthInFirestore(
+  schedule: MonthlySchedule,
+  uid: string
+): Promise<boolean> {
+  if (!YEAR_MONTH_RE.test(schedule.yearMonth)) {
+    throw new Error('올바르지 않은 연월 형식입니다.');
+  }
+  const path = `months/${schedule.yearMonth}`;
+  const monthRef = doc(db, 'months', schedule.yearMonth);
+  let existed = false;
+  try {
+    const snap = await getDoc(monthRef);
+    existed = snap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+
+  if (existed) {
+    await deleteMonthInFirestore(schedule.yearMonth);
+  }
+  await createMonthInFirestore(schedule, uid);
+  return existed;
+}
+
 export async function ensureSeedDecemberInFirestore(uid: string): Promise<void> {
   const path = `months/${SEED_DECEMBER_2026.yearMonth}`;
   try {

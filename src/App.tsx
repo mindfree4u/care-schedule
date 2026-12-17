@@ -44,10 +44,10 @@ import {
   checkIsAdminUser,
   createMonthInFirestore,
   deleteAdminInFirestore,
-  deleteMonthInFirestore,
   ensureSeedDecemberInFirestore,
   type FirestoreMonthDoc,
   grantAdminByUid,
+  recreateMonthInFirestore,
   rejectAdminRequest,
   submitAdminRequest,
   subscribeAdminRequests,
@@ -452,28 +452,13 @@ export default function App() {
       staff: staffRows,
     };
 
-    const existing = monthsMap[params.yearMonth];
-    if (existing && existing.ownerUid) {
-      await updateMonthInFirestore(created, firebaseUser.uid, existing.editorUids);
-    } else {
-      await createMonthInFirestore(created, firebaseUser.uid);
-    }
+    const existed = await recreateMonthInFirestore(created, firebaseUser.uid);
     setSelectedYearMonth(params.yearMonth);
-    showToast(`${formatYearMonthLabel(params.yearMonth)} 근무표가 ${existing?.ownerUid ? '업데이트' : '생성'}되었습니다.`);
-    return { ok: true };
-  };
-
-  const handleDeleteMonthInFirestore = async (ym: string): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !isAdmin) {
-      return { ok: false, error: '관리자 로그인이 필요합니다.' };
-    }
-    if (months.length <= 1) {
-      return { ok: false, error: '최소 1개 이상의 월별 근무표가 유지되어야 합니다.' };
-    }
-    await deleteMonthInFirestore(ym);
-    const fallback = months.find((m) => m.yearMonth !== ym);
-    if (fallback) setSelectedYearMonth(fallback.yearMonth);
-    showToast(`${formatYearMonthLabel(ym)} 근무표가 삭제되었습니다.`);
+    showToast(
+      `${formatYearMonthLabel(params.yearMonth)} 근무표가 ${
+        existed ? '기존 데이터를 삭제하고 새로 생성' : '생성'
+      }되었습니다.`
+    );
     return { ok: true };
   };
 
@@ -725,7 +710,6 @@ export default function App() {
             onSaveSchedule={handleSaveScheduleToFirestore}
             onTogglePublish={handleTogglePublishInFirestore}
             onCreateMonth={handleCreateMonthInFirestore}
-            onDeleteMonth={handleDeleteMonthInFirestore}
             onGrantAdmin={handleGrantAdmin}
             onUpdateAdminLabel={handleUpdateAdminLabel}
             onDeleteAdmin={handleDeleteAdmin}

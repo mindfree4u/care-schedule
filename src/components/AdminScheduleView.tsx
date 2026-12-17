@@ -90,7 +90,6 @@ interface AdminScheduleViewProps {
     staff?: StaffScheduleRow[];
     overwrite?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
-  onDeleteMonth: (ym: string) => Promise<{ ok: boolean; error?: string }>;
   onGrantAdmin: (uid: string, label: string, email?: string) => Promise<void>;
   onUpdateAdminLabel: (uid: string, label: string) => Promise<void>;
   onDeleteAdmin: (uid: string) => Promise<void>;
@@ -125,7 +124,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   onSaveSchedule,
   onTogglePublish,
   onCreateMonth,
-  onDeleteMonth,
   onGrantAdmin,
   onUpdateAdminLabel,
   onDeleteAdmin,
@@ -150,7 +148,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showRosterModal, setShowRosterModal] = useState(false);
   const [showPatternModal, setShowPatternModal] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
   const [inspectCell, setInspectCell] = useState<{ staffId: number; day: number } | null>(null);
 
@@ -162,7 +159,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     const [, m] = currentSchedule.yearMonth.split('-').map(Number);
     return m === 12 ? 1 : m + 1;
   });
-  const [createMode, setCreateMode] = useState<'auto' | 'copy' | 'blank'>('auto');
+  const [createMode, setCreateMode] = useState<'auto' | 'copy' | 'blank'>('copy');
   const [copySourceYm, setCopySourceYm] = useState(currentSchedule.yearMonth);
   const [createStatus, setCreateStatus] = useState<MonthStatus>('draft');
   const [creatingMonth, setCreatingMonth] = useState(false);
@@ -586,6 +583,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         mode: createMode,
         sourceYearMonth: copySourceYm,
         status: createStatus,
+        overwrite: true,
       });
       if (!result.ok) {
         onShowToast(result.error || '새 월 생성 실패');
@@ -596,19 +594,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       onShowToast(err instanceof Error ? err.message : '새 월을 생성하지 못했습니다.');
     } finally {
       setCreatingMonth(false);
-    }
-  };
-
-  const handleDeleteMonthConfirm = async () => {
-    try {
-      const result = await onDeleteMonth(draft.yearMonth);
-      if (!result.ok) {
-        onShowToast(result.error || '삭제하지 못했습니다.');
-        return;
-      }
-      setShowDeleteConfirm(false);
-    } catch (err) {
-      onShowToast(err instanceof Error ? err.message : '삭제 중 오류가 발생했습니다.');
     }
   };
 
@@ -957,16 +942,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 </span>
               )}
             </button>
-            {months.length > 1 && (
-              <button
-                type="button"
-                onClick={() => setShowDeleteConfirm(true)}
-                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>월 삭제</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onLogout}
@@ -1365,11 +1340,11 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <div className="grid grid-cols-1 gap-2">
                 {(
                   [
-                    {
-                      value: 'auto',
-                      title: '자동 순환 편성 초안 생성 (추천)',
-                      desc: '조별 근무 패턴과 야간 후 휴무를 고려해 자동으로 초안을 채웁니다.',
-                    },
+                    // {
+                    //   value: 'auto',
+                    //   title: '자동 순환 편성 초안 생성 (추천)',
+                    //   desc: '조별 근무 패턴과 야간 후 휴무를 고려해 자동으로 초안을 채웁니다.',
+                    // },
                     {
                       value: 'copy',
                       title: '기존 월 근무표 복사',
@@ -1449,6 +1424,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 </button>
               </div>
             </div>
+
+            {months.some((m) => m.yearMonth === `${newYear}-${String(newMonth).padStart(2, '0')}`) && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                이미 {newYear}년 {newMonth}월 근무표가 있습니다. 생성하기를 누르면 기존 데이터를 삭제하고 새로 생성합니다.
+              </div>
+            )}
 
             <div className="pt-2 flex items-center justify-end gap-2">
               <button
@@ -1770,41 +1751,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   </button>
                 );
               })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Month Confirmation Modal */}
-      {showDeleteConfirm && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowDeleteConfirm(false);
-          }}
-        >
-          <div className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">
-              {formatYearMonthLabel(draft.yearMonth)} 근무표 삭제
-            </h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              이 월의 모든 편성 데이터가 Firestore에서 삭제되며 되돌릴 수 없습니다. 계속하시겠습니까?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowDeleteConfirm(false)}
-                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
-              >
-                취소
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteMonthConfirm}
-                className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
-              >
-                삭제 확인
-              </button>
             </div>
           </div>
         </div>
