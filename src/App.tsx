@@ -569,7 +569,11 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Compact Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+        <div
+          className={`mx-auto py-2.5 flex items-center justify-between gap-3 ${
+            activeTab === 'matrix' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
               <CalendarCheck className="w-4 h-4" />
@@ -618,7 +622,11 @@ export default function App() {
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 pb-2">
+        <div
+          className={`mx-auto pb-2 ${
+            activeTab === 'matrix' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
+          }`}
+        >
           <nav className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -652,7 +660,11 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 pb-16">
+      <main
+        className={`flex-1 w-full mx-auto py-4 pb-16 ${
+          activeTab === 'matrix' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
+        }`}
+      >
         {activeTab === 'personal' && (
           <PersonalView
             schedule={currentSchedule}

@@ -90,19 +90,19 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-300 overflow-hidden">
-        <div className="matrix-scroll overflow-auto max-h-[72vh] relative">
+        <div className="matrix-scroll overflow-auto max-h-[72vh] lg:max-h-[76vh] relative">
           <table className="border-collapse text-xs whitespace-nowrap w-full tabular-nums">
             <thead className="sticky top-0 z-20 bg-slate-100 sticky-row-shadow">
               <tr>
                 <th
                   rowSpan={2}
-                  className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-2 py-2 text-center font-bold text-slate-800 w-9 min-w-[36px]"
+                  className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-1.5 lg:px-0.5 py-2 text-center font-bold text-slate-800 lg:text-[11px] w-[36px] min-w-[36px] lg:w-[32px] lg:min-w-[32px]"
                 >
                   연번
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[36px] z-30 bg-slate-200 border border-slate-300 px-2.5 py-2 text-center font-bold text-slate-800 min-w-[92px] sticky-col-shadow"
+                  className="sticky left-[36px] lg:left-[32px] z-30 bg-slate-200 border border-slate-300 px-2 lg:px-1.5 py-2 text-center font-bold text-slate-800 min-w-[92px] lg:min-w-[78px] sticky-col-shadow"
                 >
                   성명
                 </th>
@@ -112,7 +112,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                   return (
                     <th
                       key={`d-${w.day}`}
-                      className={`border border-slate-300 px-1.5 py-1 text-center font-bold min-w-[46px] ${
+                      className={`border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-bold min-w-[46px] lg:min-w-[34px] ${
                         isToday ? 'bg-indigo-600 text-white' : `bg-slate-100 ${color}`
                       }`}
                     >
@@ -128,7 +128,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                   return (
                     <th
                       key={`w-${w.day}`}
-                      className={`border border-slate-300 px-1.5 py-1 text-center font-semibold text-[11px] ${
+                      className={`border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-semibold text-[11px] ${
                         isToday ? 'bg-indigo-500 text-white' : `bg-slate-100 ${color}`
                       }`}
                     >
@@ -146,13 +146,13 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                 const displayName = formatStaffNameWithRedCount(staff, weekdays.length);
                 return (
                   <tr key={staff.id} className="hover:brightness-95 transition-all">
-                    <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800`}>
+                    <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold text-slate-800 lg:text-[11px]`}>
                       {staff.id}
                     </td>
                     <td
                       onClick={() => onJumpToStaff(staff.id)}
                       title={`${displayName} · 붉은색 강조 ${redCount}회`}
-                      className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 py-2 text-left font-bold text-slate-900 cursor-pointer sticky-col-shadow`}
+                      className={`sticky left-[36px] lg:left-[32px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 lg:px-1.5 py-2 lg:py-1.5 text-left font-bold text-slate-900 lg:text-[11px] cursor-pointer sticky-col-shadow`}
                     >
                       {isFav ? '★ ' : ''}
                       {displayName}
@@ -166,7 +166,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                         <td
                           key={`${staff.id}-${w.day}`}
                           onClick={() => onOpenDayDetail(staff, w.day)}
-                          className={`border border-slate-300 px-1 py-2 text-center cursor-pointer ${cellBg} ${
+                          className={`border border-slate-300 px-1 lg:px-0.5 py-2 lg:py-1.5 text-center lg:text-[10.5px] lg:tracking-tighter cursor-pointer ${cellBg} ${
                             isToday ? 'ring-2 ring-inset ring-indigo-600' : ''
                           }`}
                         >
@@ -181,7 +181,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                 <td
                   colSpan={2}
                   title="주간·호실 등 야간 제외 출근 인원 (야간 인원) · 주(남색) 개인휴가 제외"
-                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow"
+                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center lg:text-[11px] sticky-col-shadow"
                 >
                   일별 출근(야간)
                 </td>
@@ -192,7 +192,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                     <td
                       key={`matrix-tot-${idx}`}
                       title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 출근 ${t.working}명, 주·남색 개인휴가 제외)`}
-                      className={`border border-slate-300 px-1 py-1.5 text-center text-[11px] ${
+                      className={`border border-slate-300 px-1 lg:px-0.5 py-1.5 text-center text-[11px] lg:text-[10px] ${
                         isToday ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-600' : 'bg-slate-100'
                       }`}
                     >
