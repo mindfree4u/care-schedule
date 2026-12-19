@@ -1602,12 +1602,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       {/* Staff Roster Management Modal */}
       {showRosterModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-3 sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowRosterModal(false);
           }}
         >
-          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 p-5 shadow-xl max-h-[85vh] flex flex-col">
+          <div className="bg-white w-full max-w-lg rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xl max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-900">근무자 및 조 관리</h3>
@@ -1652,13 +1652,13 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               </button>
             </form>
 
-            <div className="py-3 overflow-y-auto divide-y divide-slate-100 space-y-1">
+            <div className="py-3 overflow-y-auto overflow-x-hidden divide-y divide-slate-100 space-y-1">
               {draft.staff.map((s) => {
                 const baseName = getStaffBaseName(s.name);
                 const redCount = countRedHighlightShifts(s.shifts, daysInMonth);
                 return (
-                  <div key={s.id} className="pt-2 flex items-center gap-2">
-                    <span className="w-7 text-center text-xs font-bold text-slate-500 tabular-nums shrink-0">
+                  <div key={s.id} className="pt-2 flex items-center gap-1.5 sm:gap-2">
+                    <span className="w-5 sm:w-7 text-center text-xs font-bold text-slate-500 tabular-nums shrink-0">
                       {s.id}
                     </span>
                     <input
@@ -1666,18 +1666,18 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       maxLength={40}
                       value={baseName}
                       onChange={(e) => handleUpdateStaffMeta(s.id, e.target.value, s.group)}
-                      className="flex-1 min-h-[36px] px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
+                      className="flex-1 min-w-0 min-h-[36px] px-2 sm:px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
                     />
                     <span
                       title="붉은색 강조 셀 개수 (자동 계산)"
-                      className="px-2 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold tabular-nums shrink-0"
+                      className="px-1.5 sm:px-2 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold tabular-nums shrink-0"
                     >
                       ({redCount})
                     </span>
                     <select
                       value={s.group}
                       onChange={(e) => handleUpdateStaffMeta(s.id, baseName, e.target.value as StaffGroup)}
-                      className="min-h-[36px] px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
+                      className="min-h-[36px] px-1.5 sm:px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold shrink-0"
                     >
                       {STAFF_GROUPS.map((g) => (
                         <option key={g} value={g}>
@@ -1689,7 +1689,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       type="button"
                       onClick={() => handleRemoveStaff(s.id)}
                       aria-label={`${baseName} 삭제`}
-                      className="p-2 rounded-lg text-red-600 hover:bg-red-50"
+                      className="p-1.5 sm:p-2 rounded-lg text-red-600 hover:bg-red-50 shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
