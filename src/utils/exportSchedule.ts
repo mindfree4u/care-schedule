@@ -108,16 +108,6 @@ function getShiftExcelStyle(parsed: ParsedShift, group: StaffGroup): CellStyle {
     };
   }
 
-  if (parsed.label === '야') {
-    return {
-      fill: { patternType: 'solid', fgColor: { rgb: '1E293B' } },
-      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: 'FCD34D' } },
-      alignment: baseAlignment,
-      border: THIN_BORDER,
-      numFmt: '@',
-    };
-  }
-
   if (parsed.label === '주') {
     return {
       fill: { patternType: 'solid', fgColor: { rgb: 'E0F2FE' } },
@@ -132,6 +122,16 @@ function getShiftExcelStyle(parsed: ParsedShift, group: StaffGroup): CellStyle {
     return {
       fill: { patternType: 'solid', fgColor: { rgb: 'D1FAE5' } },
       font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '064E3B' } },
+      alignment: baseAlignment,
+      border: THIN_BORDER,
+      numFmt: '@',
+    };
+  }
+
+  if (parsed.label === '연차') {
+    return {
+      fill: { patternType: 'solid', fgColor: { rgb: 'DBEAFE' } },
+      font: { name: DEFAULT_FONT_NAME, sz: 10, bold: true, color: { rgb: '1E3A8A' } },
       alignment: baseAlignment,
       border: THIN_BORDER,
       numFmt: '@',
@@ -294,7 +294,7 @@ export async function buildScheduleWorkbook(schedule: MonthlySchedule) {
   const rightHeaders: Array<{ label: string; color: string }> = [
     { label: '근무', color: '4338CA' },
     { label: '휴무', color: '334155' },
-    { label: '야간', color: '1E293B' },
+    { label: '야간', color: '0F172A' },
   ];
   rightHeaders.forEach((h, idx) => {
     const col = 3 + daysInMonth + idx;

@@ -150,6 +150,9 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   // const [showPatternModal, setShowPatternModal] = useState(false);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
   const [inspectCell, setInspectCell] = useState<{ staffId: number; day: number } | null>(null);
+  const [inspectDraftCode, setInspectDraftCode] = useState<string>('');
+  const [inspectCustomCode, setInspectCustomCode] = useState<string>('');
+  const [inspectDraftHighlight, setInspectDraftHighlight] = useState<ShiftHighlight>(null);
 
   const [newYear, setNewYear] = useState(() => {
     const [y, m] = currentSchedule.yearMonth.split('-').map(Number);
@@ -529,10 +532,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     onShowToast('직전 변경사항을 되돌렸습니다.');
   };
 
-  const activeBrushRaw = buildShiftRaw(
-    brushCode === '__CUSTOM__' ? customBrushCode : brushCode,
-    brushHighlight
-  );
+  const resolvedBrushCode = brushCode === '__CUSTOM__' ? customBrushCode : brushCode;
+  const resolvedBrushHighlight: ShiftHighlight =
+    resolvedBrushCode.trim() === '연차' ? 'blue' : brushHighlight;
+  const activeBrushRaw = buildShiftRaw(resolvedBrushCode, resolvedBrushHighlight);
 
   const applyCellShift = (staffId: number, day: number, rawValue: string) => {
     const targetStaff = draft.staff.find((s) => s.id === staffId);
@@ -792,6 +795,8 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   };
 
   const inspectedStaff = inspectCell ? draft.staff.find((s) => s.id === inspectCell.staffId) : null;
+  const activeInspectCode =
+    inspectDraftCode === '__CUSTOM__' ? inspectCustomCode.trim() : inspectDraftCode;
 
   return (
     <div className="space-y-4">
@@ -876,15 +881,6 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <Repeat className="w-3.5 h-3.5" />
               <span>패턴 자동 채우기</span>
             </button> */}
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>실행 취소 ({undoStack.length})</span>
-            </button>
             {/* <button
               type="button"
               onClick={handleExportCsv}
@@ -959,7 +955,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       {/* Shift Brush Palette */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg bg-slate-100 p-1 text-xs">
               <button
                 type="button"
@@ -981,6 +977,15 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 <span>빠른 찍기(드래그)</span>
               </button>
             </div>
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>실행 취소 ({undoStack.length})</span>
+            </button>
             <span className="text-xs text-slate-500 hidden sm:inline">
               {editMode === 'brush'
                 ? '아래 근무 코드를 선택한 뒤 표 셀을 클릭하거나 드래그하여 바로 배정하세요.'
@@ -1022,7 +1027,14 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   <button
                     key={preset.label}
                     type="button"
-                    onClick={() => setBrushCode(preset.code)}
+                    onClick={() => {
+                      if (preset.code === '연차') {
+                        setBrushHighlight('blue');
+                      } else if (brushCode === '연차') {
+                        setBrushHighlight(null);
+                      }
+                      setBrushCode(preset.code);
+                    }}
                     className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${
                       active
                         ? 'border-indigo-600 bg-indigo-600 text-white'
@@ -1037,8 +1049,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <input
                 type="text"
                 value={customBrushCode}
-                onFocus={() => setBrushCode('__CUSTOM__')}
+                onFocus={() => {
+                  if (brushCode === '연차') {
+                    setBrushHighlight(null);
+                  }
+                  setBrushCode('__CUSTOM__');
+                }}
                 onChange={(e) => {
+                  if (brushCode === '연차') {
+                    setBrushHighlight(null);
+                  }
                   setBrushCode('__CUSTOM__');
                   setCustomBrushCode(e.target.value.slice(0, 16));
                 }}
@@ -1063,10 +1083,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   <button
                     key={String(hl.key)}
                     type="button"
-                    disabled={brushCode === ''}
+                    disabled={brushCode === '' || resolvedBrushCode.trim() === '연차'}
                     onClick={() => setBrushHighlight(hl.key)}
                     className={`px-2.5 py-1 rounded-md font-semibold border transition-colors whitespace-nowrap disabled:opacity-40 ${
-                      brushHighlight === hl.key
+                      resolvedBrushHighlight === hl.key
                         ? 'border-slate-900 bg-slate-900 text-white'
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
@@ -1083,7 +1103,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     getShiftVisualStyle(parseShift(activeBrushRaw), '1조').badgeClass
                   }`}
                 >
-                  {activeBrushRaw || '휴무'}
+                  {activeBrushRaw ? parseShift(activeBrushRaw).label : '휴무'}
                 </span>
               </div>
             </div>
@@ -1229,6 +1249,19 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                               isPaintingRef.current = true;
                               applyCellShift(staff.id, w.day, activeBrushRaw);
                             } else {
+                              if (parsed.isOff) {
+                                setInspectDraftCode('');
+                                setInspectCustomCode('');
+                                setInspectDraftHighlight(null);
+                              } else if (SHIFT_PRESETS.some((p) => p.code !== '' && p.code === parsed.label)) {
+                                setInspectDraftCode(parsed.label);
+                                setInspectCustomCode('');
+                                setInspectDraftHighlight(parsed.highlight);
+                              } else {
+                                setInspectDraftCode('__CUSTOM__');
+                                setInspectCustomCode(parsed.label);
+                                setInspectDraftHighlight(parsed.highlight);
+                              }
                               setInspectCell({ staffId: staff.id, day: w.day });
                             }
                           }}
@@ -1719,47 +1752,147 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {SHIFT_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => {
-                    applyCellShift(inspectedStaff.id, inspectCell.day, p.code);
-                    setInspectCell(null);
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-500">
+                근무 선택 <span className="font-normal">(휴무·연차 선택 시 즉시 반영)</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SHIFT_PRESETS.map((p) => {
+                  const isImmediateOff = p.code === '';
+                  const isImmediateLeave = p.code === '연차';
+                  const isSelected = !isImmediateOff && !isImmediateLeave && inspectDraftCode === p.code;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        if (isImmediateOff) {
+                          applyCellShift(inspectedStaff.id, inspectCell.day, '');
+                          setInspectCell(null);
+                          return;
+                        }
+                        if (isImmediateLeave) {
+                          applyCellShift(inspectedStaff.id, inspectCell.day, buildShiftRaw('연차', 'blue'));
+                          setInspectCell(null);
+                          return;
+                        }
+                        if (inspectDraftCode !== p.code) {
+                          setInspectDraftHighlight(null);
+                        }
+                        setInspectDraftCode(p.code);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                        isSelected
+                          ? 'border-indigo-600 bg-indigo-600 text-white'
+                          : 'border-slate-200 hover:border-indigo-500 hover:bg-indigo-50 text-slate-800'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+                <input
+                  type="text"
+                  value={inspectCustomCode}
+                  onFocus={() => {
+                    if (inspectDraftCode !== '__CUSTOM__') {
+                      setInspectDraftHighlight(null);
+                      setInspectDraftCode('__CUSTOM__');
+                    }
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 hover:border-indigo-500 hover:bg-indigo-50 text-xs font-bold text-slate-800"
-                >
-                  {p.label}
-                </button>
-              ))}
+                  onChange={(e) => {
+                    if (inspectDraftCode !== '__CUSTOM__') {
+                      setInspectDraftHighlight(null);
+                    }
+                    setInspectDraftCode('__CUSTOM__');
+                    setInspectCustomCode(e.target.value.slice(0, 16));
+                  }}
+                  placeholder="직접 입력 (예: 6-7)"
+                  className={`min-h-[34px] w-32 px-2.5 py-1 rounded-lg text-xs border focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                    inspectDraftCode === '__CUSTOM__' ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-200 bg-white'
+                  }`}
+                />
+              </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-              {(
-                [
-                  { hl: 'red', label: '붉은색 강조' },
-                  { hl: 'blue', label: '남색 강조' },
-                  { hl: 'slash', label: '빗금 강조' },
-                  { hl: null, label: '강조 해제' },
-                ] as Array<{ hl: ShiftHighlight; label: string }>
-              ).map((item) => {
-                const curr = parseShift(inspectedStaff.shifts[inspectCell.day - 1]);
-                return (
-                  <button
-                    key={String(item.hl)}
-                    type="button"
-                    disabled={curr.isOff}
-                    onClick={() => {
-                      applyCellShift(inspectedStaff.id, inspectCell.day, buildShiftRaw(curr.label, item.hl));
-                      setInspectCell(null);
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <div className="text-[11px] font-semibold text-slate-500">
+                강조 색상 <span className="font-normal">(선택 사항)</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { hl: 'red', label: '붉은색 강조' },
+                    { hl: 'blue', label: '남색 강조' },
+                    { hl: 'slash', label: '빗금 강조' },
+                    { hl: null, label: '강조 해제' },
+                  ] as Array<{ hl: ShiftHighlight; label: string }>
+                ).map((item) => {
+                  const active = activeInspectCode !== '' && inspectDraftHighlight === item.hl;
+                  return (
+                    <button
+                      key={String(item.hl)}
+                      type="button"
+                      disabled={activeInspectCode === ''}
+                      onClick={() => setInspectDraftHighlight(item.hl)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-40 ${
+                        active
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
+                {activeInspectCode !== '' ? (
+                  <>
+                    <span className="shrink-0">선택:</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-xs truncate ${
+                        getShiftVisualStyle(
+                          parseShift(buildShiftRaw(activeInspectCode, inspectDraftHighlight)),
+                          inspectedStaff.group
+                        ).badgeClass
+                      }`}
+                    >
+                      {activeInspectCode}
+                    </span>
+                  </>
+                ) : (
+                  <span>근무를 선택하거나 입력해 주세요</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setInspectCell(null)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  disabled={activeInspectCode === ''}
+                  onClick={() => {
+                    if (activeInspectCode === '') return;
+                    applyCellShift(
+                      inspectedStaff.id,
+                      inspectCell.day,
+                      buildShiftRaw(activeInspectCode, inspectDraftHighlight)
+                    );
+                    setInspectCell(null);
+                  }}
+                  className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition-colors"
+                >
+                  확인
+                </button>
+              </div>
             </div>
           </div>
         </div>

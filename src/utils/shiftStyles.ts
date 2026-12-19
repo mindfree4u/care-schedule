@@ -119,7 +119,12 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
     return {
       cellClass: 'bg-[#1a4388] text-white font-bold',
       badgeClass: 'bg-[#1a4388] text-white font-bold',
-      desc: parsed.label === '주' ? '개인휴가 (주·남색)' : `${baseUnitDesc} (남색 강조)`,
+      desc:
+        parsed.label === '주'
+          ? '개인휴가 (주·남색)'
+          : parsed.label === '연차'
+            ? '연차 휴가'
+            : `${baseUnitDesc} (남색 강조)`,
     };
   }
 
@@ -132,9 +137,10 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
   }
 
   if (parsed.label === '야') {
+    const groupTheme = getGroupTheme(group);
     return {
-      cellClass: 'bg-slate-800 text-amber-300 font-bold',
-      badgeClass: 'bg-slate-800 text-amber-300 font-bold',
+      cellClass: `${groupTheme.bgCell} text-slate-900 font-bold`,
+      badgeClass: 'bg-white text-slate-900 font-bold border border-slate-300',
       desc: '야간 근무',
     };
   }
@@ -152,6 +158,14 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
       cellClass: 'bg-emerald-100 text-emerald-900 font-bold border border-emerald-300',
       badgeClass: 'bg-emerald-100 text-emerald-900 font-bold border border-emerald-300',
       desc: '교육 일정',
+    };
+  }
+
+  if (parsed.label === '연차') {
+    return {
+      cellClass: 'bg-blue-100 text-blue-900 font-bold border border-blue-200',
+      badgeClass: 'bg-blue-100 text-blue-900 font-bold border border-blue-300',
+      desc: '연차 휴가',
     };
   }
 

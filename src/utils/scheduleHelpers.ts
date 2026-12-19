@@ -48,6 +48,7 @@ export function normalizeStaffGroup(group: unknown, staffId: number): StaffGroup
 
 export const SHIFT_PRESETS: ShiftPresetOption[] = [
   { code: '', label: '휴무', category: 'off' },
+  { code: '연차', label: '연차', category: 'special' },
   { code: '주', label: '주간(주)', category: 'general' },
   { code: '야', label: '야간(야)', category: 'general' },
   { code: '교육', label: '교육', category: 'special' },
@@ -137,7 +138,10 @@ export function buildShiftRaw(label: string, highlight: ShiftHighlight = null): 
 }
 
 export function isPersonalLeaveShift(parsed: ParsedShift): boolean {
-  return !parsed.isOff && parsed.label === '주' && parsed.highlight === 'blue';
+  return (
+    !parsed.isOff &&
+    ((parsed.label === '주' && parsed.highlight === 'blue') || parsed.label === '연차')
+  );
 }
 
 export function getStaffBaseName(name: string): string {
@@ -177,6 +181,7 @@ export function formatUnitDescription(label: string): string {
   if (label === '야') return '야간 근무';
   if (label === '주') return '주간 근무';
   if (label === '교육') return '교육 일정';
+  if (label === '연차') return '연차 휴가';
   return `${label} 근무`;
 }
 

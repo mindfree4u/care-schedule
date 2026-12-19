@@ -259,7 +259,7 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
               <span className="w-3 h-3 rounded bg-[#1a4388] inline-block" /> 남색(주간)
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-3 h-3 rounded bg-slate-800 inline-block" /> 야간(야)
+              <span className="w-3 h-3 rounded bg-white border border-slate-400 inline-block" /> 야간(야)
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-3 h-3 rounded bg-slate-100 border border-slate-300 inline-block" /> 휴무
