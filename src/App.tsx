@@ -571,7 +571,7 @@ export default function App() {
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
         <div
           className={`mx-auto py-2.5 flex items-center justify-between gap-3 ${
-            activeTab === 'matrix' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
+            activeTab === 'matrix' || activeTab === 'admin' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -624,7 +624,7 @@ export default function App() {
 
         <div
           className={`mx-auto pb-2 ${
-            activeTab === 'matrix' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
+            activeTab === 'matrix' || activeTab === 'admin' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
           }`}
         >
           <nav className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
@@ -662,7 +662,7 @@ export default function App() {
 
       <main
         className={`flex-1 w-full mx-auto py-4 pb-16 ${
-          activeTab === 'matrix' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
+          activeTab === 'matrix' || activeTab === 'admin' ? 'max-w-full px-2 sm:px-3' : 'max-w-7xl px-3 sm:px-6'
         }`}
       >
         {activeTab === 'personal' && (

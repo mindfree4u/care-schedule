@@ -1109,19 +1109,19 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
       {/* Editable Matrix Table */}
       <div className="bg-white rounded-2xl border border-slate-300 overflow-hidden select-none">
-        <div className="matrix-scroll overflow-auto max-h-[68vh] relative">
+        <div className="matrix-scroll overflow-auto max-h-[68vh] lg:max-h-[74vh] relative">
           <table className="border-collapse text-xs whitespace-nowrap w-full tabular-nums">
             <thead className="sticky top-0 z-20 bg-slate-100 sticky-row-shadow">
               <tr>
                 <th
                   rowSpan={2}
-                  className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800 w-9 min-w-[36px]"
+                  className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-1.5 lg:px-0.5 py-2 text-center font-bold text-slate-800 lg:text-[11px] w-[36px] min-w-[36px] lg:w-[28px] lg:min-w-[28px]"
                 >
                   연번
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[36px] z-30 bg-slate-200 border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800 min-w-[90px] sticky-col-shadow"
+                  className="sticky left-[36px] lg:left-[28px] z-30 bg-slate-200 border border-slate-300 px-1.5 lg:px-1 py-2 text-center font-bold text-slate-800 lg:text-[11px] min-w-[90px] lg:min-w-[82px] sticky-col-shadow"
                 >
                   성명 / 행 도구
                 </th>
@@ -1130,7 +1130,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   return (
                     <th
                       key={`ed-d-${w.day}`}
-                      className={`border border-slate-300 px-1 py-1 text-center font-bold min-w-[46px] bg-slate-100 ${color}`}
+                      className={`border border-slate-300 px-1 lg:px-0.5 py-1 text-center font-bold min-w-[46px] lg:min-w-[31px] lg:text-[11px] bg-slate-100 ${color}`}
                     >
                       {w.day}
                     </th>
@@ -1138,19 +1138,19 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 })}
                 <th
                   rowSpan={2}
-                  className="border border-slate-300 px-2 py-1 text-center font-bold text-indigo-700 bg-slate-200 min-w-[42px]"
+                  className="border border-slate-300 px-2 lg:px-1 py-1 text-center font-bold text-indigo-700 bg-slate-200 min-w-[42px] lg:min-w-[30px] lg:text-[11px]"
                 >
                   근무
                 </th>
                 <th
                   rowSpan={2}
-                  className="border border-slate-300 px-2 py-1 text-center font-bold text-slate-700 bg-slate-200 min-w-[42px]"
+                  className="border border-slate-300 px-2 lg:px-1 py-1 text-center font-bold text-slate-700 bg-slate-200 min-w-[42px] lg:min-w-[30px] lg:text-[11px]"
                 >
                   휴무
                 </th>
                 <th
                   rowSpan={2}
-                  className="border border-slate-300 px-2 py-1 text-center font-bold text-slate-800 bg-slate-200 min-w-[42px]"
+                  className="border border-slate-300 px-2 lg:px-1 py-1 text-center font-bold text-slate-800 bg-slate-200 min-w-[42px] lg:min-w-[30px] lg:text-[11px]"
                 >
                   야간
                 </th>
@@ -1161,7 +1161,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   return (
                     <th
                       key={`ed-w-${w.day}`}
-                      className={`border border-slate-300 px-1 py-1 text-center font-semibold text-[11px] bg-slate-100 ${color}`}
+                      className={`border border-slate-300 px-1 lg:px-0.5 py-1 text-center font-semibold text-[11px] lg:text-[10px] bg-slate-100 ${color}`}
                     >
                       {w.label}
                     </th>
@@ -1180,13 +1180,13 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
                 return (
                   <tr key={staff.id}>
-                    <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-2 text-center font-bold text-slate-800`}>
+                    <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold text-slate-800 lg:text-[11px]`}>
                       {staff.id}
                     </td>
-                    <td className={`sticky left-[36px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 py-1.5 text-left font-bold text-slate-900 sticky-col-shadow`}>
+                    <td className={`sticky left-[36px] lg:left-[28px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 lg:px-1 py-1.5 text-left font-bold text-slate-900 lg:text-[11px] sticky-col-shadow`}>
                       <div className="flex items-center justify-between gap-1">
                         <span
-                          className="truncate max-w-[68px]"
+                          className="truncate max-w-[68px] lg:max-w-[56px]"
                           title={`${displayName} · 붉은색 강조 ${redCount}회`}
                         >
                           {displayName}
@@ -1207,7 +1207,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                             type="button"
                             title="이 행 모두 휴무로 비우기"
                             onClick={() => handleClearRow(staff.id, getStaffBaseName(staff.name))}
-                            className="p-1 rounded hover:bg-black/10 text-slate-700"
+                            className="p-1 lg:p-0.5 rounded hover:bg-black/10 text-slate-700"
                           >
                             <Eraser className="w-3 h-3" />
                           </button>
@@ -1237,7 +1237,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                               applyCellShift(staff.id, w.day, activeBrushRaw);
                             }
                           }}
-                          className={`border border-slate-300 px-1 py-2 text-center cursor-pointer transition-opacity hover:opacity-80 ${cellBg} ${
+                          className={`border border-slate-300 px-1 lg:px-0.5 py-2 lg:py-1.5 text-center lg:text-[10px] xl:text-[10.5px] lg:tracking-tighter cursor-pointer transition-opacity hover:opacity-80 ${cellBg} ${
                             hasWarn ? 'ring-2 ring-inset ring-amber-500' : ''
                           }`}
                         >
@@ -1246,13 +1246,13 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       );
                     })}
 
-                    <td className="border border-slate-300 px-2 py-2 text-center font-bold text-indigo-700 bg-slate-50">
+                    <td className="border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center font-bold text-indigo-700 bg-slate-50 lg:text-[11px]">
                       {m.work}
                     </td>
-                    <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-slate-600 bg-slate-50">
+                    <td className="border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center font-semibold text-slate-600 bg-slate-50 lg:text-[11px]">
                       {m.off}
                     </td>
-                    <td className="border border-slate-300 px-2 py-2 text-center font-bold text-slate-800 bg-slate-50">
+                    <td className="border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center font-bold text-slate-800 bg-slate-50 lg:text-[11px]">
                       {m.night}
                     </td>
                   </tr>
@@ -1263,7 +1263,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 <td
                   colSpan={2}
                   title="주간·호실 등 야간 제외 출근 인원 (야간 인원) · 주(남색) 개인휴가 제외"
-                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 py-2 text-center sticky-col-shadow"
+                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center lg:text-[11px] sticky-col-shadow"
                 >
                   일별 출근(야간)
                 </td>
@@ -1271,13 +1271,13 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   <td
                     key={`tot-${idx}`}
                     title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 출근 ${t.working}명, 주·남색 개인휴가 제외)`}
-                    className="border border-slate-300 px-1 py-1.5 text-center text-[11px]"
+                    className="border border-slate-300 px-1 lg:px-0.5 py-1.5 text-center text-[11px] lg:text-[10px]"
                   >
                     <div className="text-slate-900">{t.working - t.night}</div>
                     <div className="text-[10px] text-indigo-700">({t.night})</div>
                   </td>
                 ))}
-                <td colSpan={3} className="border border-slate-300 bg-slate-200 text-center text-[11px] text-slate-600">
+                <td colSpan={3} className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[11px] lg:text-[10px] text-slate-600">
                   합계
                 </td>
               </tr>
