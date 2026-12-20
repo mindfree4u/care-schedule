@@ -253,14 +253,14 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
           <p className="font-bold text-slate-700">표시 범례 (숫자 = 담당 호수, 예: 9-12-14 → 9호·12호·14호)</p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1">
-              <span className="w-3 h-3 rounded bg-[#b92b27] inline-block" /> 붉은색 강조
+              <span className="w-3 h-3 rounded bg-[#b92b27] inline-block" /> 조기출근
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-3 h-3 rounded bg-[#1a4388] inline-block" /> 남색(주간)
+              <span className="w-3 h-3 rounded bg-[#1a4388] inline-block" /> 연차
             </span>
-            <span className="inline-flex items-center gap-1">
+            {/* <span className="inline-flex items-center gap-1">
               <span className="w-3 h-3 rounded bg-white border border-slate-400 inline-block" /> 야간(야)
-            </span>
+            </span> */}
             <span className="inline-flex items-center gap-1">
               <span className="w-3 h-3 rounded bg-slate-100 border border-slate-300 inline-block" /> 휴무
             </span>

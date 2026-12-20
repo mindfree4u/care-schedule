@@ -151,7 +151,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                     </td>
                     <td
                       onClick={() => onJumpToStaff(staff.id)}
-                      title={`${displayName} · 붉은색 강조 ${redCount}회`}
+                      title={`${displayName} · 조기출근 ${redCount}회`}
                       className={`sticky left-[36px] lg:left-[32px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-2 lg:px-1.5 py-2 lg:py-1.5 text-left font-bold text-slate-900 lg:text-[11px] cursor-pointer sticky-col-shadow`}
                     >
                       {isFav ? '★ ' : ''}

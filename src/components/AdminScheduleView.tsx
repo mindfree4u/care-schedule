@@ -1075,9 +1075,9 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 {(
                   [
                     { key: null, label: '기본' },
-                    { key: 'red', label: '붉은색 강조' },
-                    { key: 'blue', label: '남색 강조' },
-                    { key: 'slash', label: '빗금 강조' },
+                    { key: 'red', label: '빨강' },
+                    { key: 'blue', label: '파랑' },
+                    { key: 'slash', label: '빗금' },
                   ] as Array<{ key: ShiftHighlight; label: string }>
                 ).map((hl) => (
                   <button
@@ -1207,7 +1207,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       <div className="flex items-center justify-between gap-1">
                         <span
                           className="truncate max-w-[68px] lg:max-w-[56px]"
-                          title={`${displayName} · 붉은색 강조 ${redCount}회`}
+                          title={`${displayName} · 조기출근 ${redCount}회`}
                         >
                           {displayName}
                         </span>
@@ -1669,7 +1669,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       className="flex-1 min-w-0 min-h-[36px] px-2 sm:px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-semibold"
                     />
                     <span
-                      title="붉은색 강조 셀 개수 (자동 계산)"
+                      title="조기출근 셀 개수 (자동 계산)"
                       className="px-1.5 sm:px-2 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold tabular-nums shrink-0"
                     >
                       ({redCount})
@@ -1754,13 +1754,15 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
             <div className="space-y-1.5">
               <div className="text-[11px] font-semibold text-slate-500">
-                근무 선택 <span className="font-normal">(휴무·연차 선택 시 즉시 반영)</span>
+                근무 선택 <span className="font-normal">(휴무·연차·교육 선택 시 즉시 반영)</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {SHIFT_PRESETS.map((p) => {
                   const isImmediateOff = p.code === '';
                   const isImmediateLeave = p.code === '연차';
-                  const isSelected = !isImmediateOff && !isImmediateLeave && inspectDraftCode === p.code;
+                  const isImmediateTraining = p.code === '교육';
+                  const isSelected =
+                    !isImmediateOff && !isImmediateLeave && !isImmediateTraining && inspectDraftCode === p.code;
                   return (
                     <button
                       key={p.label}
@@ -1773,6 +1775,11 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                         }
                         if (isImmediateLeave) {
                           applyCellShift(inspectedStaff.id, inspectCell.day, buildShiftRaw('연차', 'blue'));
+                          setInspectCell(null);
+                          return;
+                        }
+                        if (isImmediateTraining) {
+                          applyCellShift(inspectedStaff.id, inspectCell.day, buildShiftRaw('교육', 'slash'));
                           setInspectCell(null);
                           return;
                         }
@@ -1822,20 +1829,31 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    { hl: 'red', label: '붉은색 강조' },
-                    { hl: 'blue', label: '남색 강조' },
-                    { hl: 'slash', label: '빗금 강조' },
-                    { hl: null, label: '강조 해제' },
+                    { hl: 'red', label: '빨강' },
+                    { hl: 'blue', label: '파랑' },
+                    { hl: 'slash', label: '빗금' },
+                    { hl: null, label: '색상 해제' },
                   ] as Array<{ hl: ShiftHighlight; label: string }>
                 ).map((item) => {
-                  const active = activeInspectCode !== '' && inspectDraftHighlight === item.hl;
+                  const isDayShift = activeInspectCode === '주';
+                  const isNightOrUnitShift =
+                    activeInspectCode === '야' ||
+                    SHIFT_PRESETS.some((preset) => preset.category === 'unit' && preset.code === activeInspectCode);
+                  const isAllowed =
+                    activeInspectCode !== '' &&
+                    (isDayShift
+                      ? item.hl === 'blue' || item.hl === null
+                      : isNightOrUnitShift
+                        ? item.hl === 'red' || item.hl === null
+                        : true);
+                  const active = isAllowed && inspectDraftHighlight === item.hl;
                   return (
                     <button
                       key={String(item.hl)}
                       type="button"
-                      disabled={activeInspectCode === ''}
+                      disabled={!isAllowed}
                       onClick={() => setInspectDraftHighlight(item.hl)}
-                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-40 ${
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                         active
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 text-slate-700 hover:bg-slate-50'

@@ -104,10 +104,10 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
   if (parsed.highlight === 'red') {
     const redDesc =
       parsed.label === '야'
-        ? '야간 근무 (붉은색 강조)'
+        ? '야간 근무 (조기출근)'
         : parsed.label === '주'
-          ? '주간 근무 (붉은색 강조)'
-          : `${baseUnitDesc} (붉은색 강조)`;
+          ? '주간 근무 (조기출근)'
+          : `${baseUnitDesc} (조기출근)`;
     return {
       cellClass: 'bg-[#b92b27] text-white font-bold',
       badgeClass: 'bg-[#b92b27] text-white font-bold',
@@ -124,7 +124,7 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
           ? '개인휴가 (주·남색)'
           : parsed.label === '연차'
             ? '연차 휴가'
-            : `${baseUnitDesc} (남색 강조)`,
+            : `${baseUnitDesc} (연차)`,
     };
   }
 
@@ -132,7 +132,7 @@ export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): Shi
     return {
       cellClass: 'cell-slash border border-red-400',
       badgeClass: 'cell-slash border border-red-400',
-      desc: `${parsed.label} (빗금 강조)`,
+      desc: `${parsed.label} (교육)`,
     };
   }
 
