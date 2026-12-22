@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   // Download,
@@ -48,6 +51,14 @@ import {
   SHIFT_PRESETS,
   STAFF_GROUPS,
 } from '../utils/scheduleHelpers.ts';
+import {
+  computeMonthlyTargetInfo,
+  getDefaultHolidaysForMonth,
+  getPreviousYearMonth,
+  loadHolidaysForMonth,
+  saveHolidaysForMonth,
+  validateScheduleConstraints,
+} from '../utils/autoSchedule.ts';
 import type {
   MonthlySchedule,
   MonthStatus,
@@ -167,6 +178,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [createStatus, setCreateStatus] = useState<MonthStatus>('draft');
   const [creatingMonth, setCreatingMonth] = useState(false);
 
+  const [holidays, setHolidays] = useState<number[]>(() => loadHolidaysForMonth(currentSchedule.yearMonth));
+  const [showHolidayEditor, setShowHolidayEditor] = useState(false);
+  const [expandedValidation, setExpandedValidation] = useState<
+    null | 'day' | 'night' | 'cross' | 'leave' | 'continuity'
+  >(null);
+
   // const [patternStaffId, setPatternStaffId] = useState<number>(currentSchedule.staff[0]?.id ?? 1);
   // const [patternText, setPatternText] = useState('8-9, 야, 휴무, 휴무');
   // const [patternStartDay, setPatternStartDay] = useState(1);
@@ -209,6 +226,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     // setPatternStartDay(1);
     // setPatternEndDay(getDaysInYearMonth(currentSchedule.yearMonth));
     setCopySourceYm(currentSchedule.yearMonth);
+    setHolidays(loadHolidaysForMonth(currentSchedule.yearMonth));
   }, [currentSchedule]);
 
   useEffect(() => {
@@ -227,15 +245,26 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     return draft.staff.filter((s) => s.group === groupFilter);
   }, [draft.staff, groupFilter]);
 
+  const targetInfo = useMemo(
+    () => computeMonthlyTargetInfo(draft.yearMonth, holidays),
+    [draft.yearMonth, holidays]
+  );
+
+  const validation = useMemo(
+    () => validateScheduleConstraints(draft.staff, draft.yearMonth),
+    [draft.staff, draft.yearMonth]
+  );
+
   const { dailyTotals, staffMetrics, warnings } = useMemo(() => {
     const totals = weekdays.map(() => ({ working: 0, day: 0, night: 0, unit: 0 }));
-    const metrics = new Map<number, { work: number; off: number; night: number }>();
+    const metrics = new Map<number, { work: number; off: number; night: number; leave: number }>();
     const foundWarnings: ConflictWarning[] = [];
 
     draft.staff.forEach((s) => {
       let work = 0;
       let off = 0;
       let night = 0;
+      let leave = 0;
       let consecutiveWork = 0;
 
       for (let i = 0; i < daysInMonth; i++) {
@@ -246,7 +275,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           off++;
           consecutiveWork = 0;
         } else if (isPersonalLeaveShift(parsed)) {
-          work++;
+          leave++;
           consecutiveWork = 0;
         } else {
           work++;
@@ -261,7 +290,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             totals[i].unit++;
           }
 
-          if (prev && prev.label === '야' && parsed.label !== '야') {
+          if (prev && prev.label === '야' && parsed.label !== '야' && !isPersonalLeaveShift(prev)) {
             foundWarnings.push({
               staffId: s.id,
               staffName: getStaffBaseName(s.name),
@@ -279,11 +308,32 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           }
         }
       }
-      metrics.set(s.id, { work, off, night });
+      metrics.set(s.id, { work, off, night, leave });
     });
 
     return { dailyTotals: totals, staffMetrics: metrics, warnings: foundWarnings };
   }, [draft.staff, daysInMonth, weekdays]);
+
+  const handleToggleHoliday = (day: number) => {
+    setHolidays((prev) => {
+      const next = prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b);
+      saveHolidaysForMonth(draft.yearMonth, next);
+      return next;
+    });
+  };
+
+  const handleResetHolidays = () => {
+    const defaults = getDefaultHolidaysForMonth(draft.yearMonth);
+    setHolidays(defaults);
+    saveHolidaysForMonth(draft.yearMonth, defaults);
+    onShowToast('기본 공휴일로 초기화했습니다.');
+  };
+
+  const handleClearHolidays = () => {
+    setHolidays([]);
+    saveHolidaysForMonth(draft.yearMonth, []);
+    onShowToast('공휴일 설정을 모두 해제했습니다.');
+  };
 
   if (!authReady) {
     return (
@@ -1111,21 +1161,241 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         )}
       </div>
 
-      {warnings.length > 0 && (
-        <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
-          <div className="flex items-center gap-2 font-semibold">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              근무 연속성 점검 알림 {warnings.length}건:{' '}
-              {warnings
-                .slice(0, 3)
-                .map((w) => `${w.staffName}(${w.reason})`)
-                .join(' · ')}
-              {warnings.length > 3 ? ` 외 ${warnings.length - 3}건` : ''}
+      {/* Target Workdays, Holiday Editor & Validation Summary */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-slate-700 tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-bold text-slate-900">
+              <CalendarDays className="w-4 h-4 text-indigo-600 shrink-0" />
+              월 목표 근무일수 {targetInfo.targetWorkdays}일
+            </span>
+            <span className="text-[11px] text-slate-500">
+              (총 {targetInfo.totalDays}일 − 토 {targetInfo.saturdayCount} − 일 {targetInfo.sundayCount} − 평일 공휴일{' '}
+              {targetInfo.weekdayHolidayCount})
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowHolidayEditor((v) => !v)}
+            className="min-h-[30px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <span>공휴일 편집 ({targetInfo.allHolidayDays.length}일)</span>
+            {showHolidayEditor ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
         </div>
-      )}
+
+        {showHolidayEditor && (
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-600">
+                평일 중 공휴일 날짜를 클릭해 켜거나 끌 수 있습니다. (주말은 자동 제외되어 중복 차감되지 않습니다.)
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleResetHolidays}
+                  className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  기본값 복원
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearHolidays}
+                  className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-600"
+                >
+                  전체 해제
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1 tabular-nums">
+              {weekdays.map((w) => {
+                const isWeekend = w.dow === 0 || w.dow === 6;
+                const isHol = holidays.includes(w.day);
+                return (
+                  <button
+                    key={`hol-${w.day}`}
+                    type="button"
+                    disabled={isWeekend}
+                    onClick={() => handleToggleHoliday(w.day)}
+                    title={isWeekend ? `${w.day}일(${w.label}) - 주말 자동 제외` : `${w.day}일(${w.label}) 공휴일 토글`}
+                    className={`min-w-[34px] px-1.5 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
+                      isWeekend
+                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                        : isHol
+                          ? 'border-rose-500 bg-rose-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-400'
+                    }`}
+                  >
+                    {w.day}
+                    <span className="text-[9px] ml-0.5 opacity-80">{w.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 tabular-nums">
+          <button
+            type="button"
+            onClick={() => setExpandedValidation((v) => (v === 'day' ? null : 'day'))}
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
+              validation.dayOutOfRangeDays.length === 0
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-700'
+            }`}
+          >
+            {validation.dayOutOfRangeDays.length === 0 ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5" />
+            )}
+            <span>
+              주간(10~12명):{' '}
+              {validation.dayOutOfRangeDays.length === 0 ? '정상' : `${validation.dayOutOfRangeDays.length}일 이탈`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExpandedValidation((v) => (v === 'night' ? null : 'night'))}
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
+              validation.nightOutOfRangeDays.length === 0
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-700'
+            }`}
+          >
+            {validation.nightOutOfRangeDays.length === 0 ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5" />
+            )}
+            <span>
+              야간(4명):{' '}
+              {validation.nightOutOfRangeDays.length === 0 ? '정상' : `${validation.nightOutOfRangeDays.length}일 이탈`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExpandedValidation((v) => (v === 'cross' ? null : 'cross'))}
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
+              validation.crossIssueDays.length === 0
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-300 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {validation.crossIssueDays.length === 0 ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5" />
+            )}
+            <span>
+              9-12-14 교차제약:{' '}
+              {validation.crossIssueDays.length === 0 ? '정상' : `${validation.crossIssueDays.length}일 위반`}
+            </span>
+          </button>
+
+          {validation.leaveGuides.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setExpandedValidation((v) => (v === 'leave' ? null : 'leave'))}
+              className="px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-[11px] font-bold inline-flex items-center gap-1"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>연차·대체가이드 {validation.leaveGuides.length}건</span>
+            </button>
+          )}
+
+          {warnings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setExpandedValidation((v) => (v === 'continuity' ? null : 'continuity'))}
+              className="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-[11px] font-bold inline-flex items-center gap-1"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>연속근무 알림 {warnings.length}건</span>
+            </button>
+          )}
+        </div>
+
+        {expandedValidation === 'day' && (
+          <div className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 text-[11px] text-rose-900">
+            {validation.dayOutOfRangeDays.length === 0 ? (
+              <span className="text-emerald-800 font-semibold">모든 날짜의 주간(호실 포함) 인원이 10~12명 범위입니다.</span>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {validation.dayOutOfRangeDays.map((day) => {
+                  const d = validation.daily[day - 1];
+                  return (
+                    <span key={`vd-${day}`} className="px-2 py-0.5 rounded bg-white border border-rose-200 font-semibold">
+                      {day}일: {d.dayTotal}명
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {expandedValidation === 'night' && (
+          <div className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 text-[11px] text-rose-900">
+            {validation.nightOutOfRangeDays.length === 0 ? (
+              <span className="text-emerald-800 font-semibold">모든 날짜의 야간 인원이 정확히 4명입니다.</span>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {validation.nightOutOfRangeDays.map((day) => {
+                  const d = validation.daily[day - 1];
+                  return (
+                    <span key={`vn-${day}`} className="px-2 py-0.5 rounded bg-white border border-rose-200 font-semibold">
+                      {day}일: {d.night}명
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {expandedValidation === 'cross' && (
+          <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-950 space-y-1 max-h-40 overflow-y-auto">
+            {validation.crossIssueDays.length === 0 ? (
+              <span className="text-emerald-800 font-semibold">
+                22·23번 동시 &lsquo;9-12-14&rsquo; 배정일의 타인 &lsquo;12-14&rsquo; 중복 및 &lsquo;8&rsquo;호 인원 규칙을 모두 준수합니다.
+              </span>
+            ) : (
+              validation.crossIssueDays.flatMap((day) =>
+                validation.daily[day - 1].crossIssues.map((issue, idx) => (
+                  <div key={`vc-${day}-${idx}`} className="font-medium">
+                    • {issue.message}
+                  </div>
+                ))
+              )
+            )}
+          </div>
+        )}
+
+        {expandedValidation === 'leave' && (
+          <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-blue-950 space-y-1 max-h-44 overflow-y-auto">
+            {validation.leaveGuides.map((g, idx) => (
+              <div key={`vl-${g.staffId}-${g.day}-${idx}`} className="font-medium">
+                • {g.message}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {expandedValidation === 'continuity' && (
+          <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-950 space-y-1 max-h-40 overflow-y-auto">
+            {warnings.map((w, idx) => (
+              <div key={`vw-${w.staffId}-${w.day}-${idx}`} className="font-medium">
+                • {w.staffName} ({w.reason})
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Editable Matrix Table */}
       <div className="bg-white rounded-2xl border border-slate-300 overflow-hidden select-none">
@@ -1146,11 +1416,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   성명 / 행 도구
                 </th>
                 {weekdays.map((w) => {
-                  const color = w.dow === 0 ? 'text-red-600' : w.dow === 6 ? 'text-blue-600' : 'text-slate-800';
+                  const isHol = holidays.includes(w.day) && w.dow !== 0 && w.dow !== 6;
+                  const color =
+                    w.dow === 0 || isHol ? 'text-red-600' : w.dow === 6 ? 'text-blue-600' : 'text-slate-800';
                   return (
                     <th
                       key={`ed-d-${w.day}`}
-                      className={`border border-slate-300 px-1 lg:px-0.5 py-1 text-center font-bold min-w-[46px] lg:min-w-[31px] lg:text-[11px] bg-slate-100 ${color}`}
+                      title={isHol ? `${w.day}일 (공휴일)` : undefined}
+                      className={`border border-slate-300 px-1 lg:px-0.5 py-1 text-center font-bold min-w-[46px] lg:min-w-[29px] lg:text-[10.5px] ${
+                        isHol ? 'bg-rose-50' : 'bg-slate-100'
+                      } ${color}`}
                     >
                       {w.day}
                     </th>
@@ -1158,30 +1433,41 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 })}
                 <th
                   rowSpan={2}
-                  className="border border-slate-300 px-2 lg:px-1 py-1 text-center font-bold text-indigo-700 bg-slate-200 min-w-[42px] lg:min-w-[30px] lg:text-[11px]"
+                  className="border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-bold text-indigo-700 bg-slate-200 min-w-[38px] lg:min-w-[28px] lg:text-[10.5px]"
                 >
                   근무
                 </th>
                 <th
                   rowSpan={2}
-                  className="border border-slate-300 px-2 lg:px-1 py-1 text-center font-bold text-slate-700 bg-slate-200 min-w-[42px] lg:min-w-[30px] lg:text-[11px]"
+                  className="border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-bold text-slate-700 bg-slate-200 min-w-[38px] lg:min-w-[28px] lg:text-[10.5px]"
                 >
                   휴무
                 </th>
                 <th
                   rowSpan={2}
-                  className="border border-slate-300 px-2 lg:px-1 py-1 text-center font-bold text-slate-800 bg-slate-200 min-w-[42px] lg:min-w-[30px] lg:text-[11px]"
+                  className="border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-bold text-slate-800 bg-slate-200 min-w-[38px] lg:min-w-[28px] lg:text-[10.5px]"
                 >
                   야간
+                </th>
+                <th
+                  rowSpan={2}
+                  title={`월 목표 근무일수 ${targetInfo.targetWorkdays}일 대비 차이 (실제 근무 − 목표)`}
+                  className="border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-bold text-emerald-800 bg-slate-200 min-w-[42px] lg:min-w-[32px] lg:text-[10px]"
+                >
+                  목표차
                 </th>
               </tr>
               <tr>
                 {weekdays.map((w) => {
-                  const color = w.dow === 0 ? 'text-red-600' : w.dow === 6 ? 'text-blue-600' : 'text-slate-600';
+                  const isHol = holidays.includes(w.day) && w.dow !== 0 && w.dow !== 6;
+                  const color =
+                    w.dow === 0 || isHol ? 'text-red-600' : w.dow === 6 ? 'text-blue-600' : 'text-slate-600';
                   return (
                     <th
                       key={`ed-w-${w.day}`}
-                      className={`border border-slate-300 px-1 lg:px-0.5 py-1 text-center font-semibold text-[11px] lg:text-[10px] bg-slate-100 ${color}`}
+                      className={`border border-slate-300 px-1 lg:px-0.5 py-1 text-center font-semibold text-[11px] lg:text-[10px] ${
+                        isHol ? 'bg-rose-50' : 'bg-slate-100'
+                      } ${color}`}
                     >
                       {w.label}
                     </th>
@@ -1193,7 +1479,8 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             <tbody>
               {filteredStaff.map((staff) => {
                 const groupTheme = getGroupTheme(staff.group);
-                const m = staffMetrics.get(staff.id) || { work: 0, off: 0, night: 0 };
+                const m = staffMetrics.get(staff.id) || { work: 0, off: 0, night: 0, leave: 0 };
+                const targetDiff = m.work - targetInfo.targetWorkdays;
                 const rowWarnDays = new Set(warnings.filter((w) => w.staffId === staff.id).map((w) => w.day));
                 const redCount = countRedHighlightShifts(staff.shifts, daysInMonth);
                 const displayName = formatStaffNameWithRedCount(staff, daysInMonth);
@@ -1240,6 +1527,13 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       const style = getShiftVisualStyle(parsed, staff.group);
                       const cellBg = parsed.isOff ? `${groupTheme.bgCell} text-slate-400` : style.cellClass;
                       const hasWarn = rowWarnDays.has(w.day);
+                      const dayVal = validation.daily[w.day - 1];
+                      const hasCrossWarn =
+                        dayVal &&
+                        dayVal.isDual91214Day &&
+                        ((staff.id <= 21 && parsed.label === '12-14') ||
+                          parsed.label === '8-9' ||
+                          (parsed.label === '8' && dayVal.crossIssues.some((c) => c.type === 'room_8_count')));
 
                       return (
                         <td
@@ -1270,8 +1564,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                               applyCellShift(staff.id, w.day, activeBrushRaw);
                             }
                           }}
-                          className={`border border-slate-300 px-1 lg:px-0.5 py-2 lg:py-1.5 text-center lg:text-[10px] xl:text-[10.5px] lg:tracking-tighter cursor-pointer transition-opacity hover:opacity-80 ${cellBg} ${
-                            hasWarn ? 'ring-2 ring-inset ring-amber-500' : ''
+                          className={`border border-slate-300 px-1 lg:px-0.5 py-2 lg:py-1.5 text-center lg:text-[9.5px] xl:text-[10.5px] lg:tracking-tighter cursor-pointer transition-opacity hover:opacity-80 ${cellBg} ${
+                            hasCrossWarn
+                              ? 'ring-2 ring-inset ring-rose-500'
+                              : hasWarn
+                                ? 'ring-2 ring-inset ring-amber-500'
+                                : ''
                           }`}
                         >
                           {parsed.isOff ? '' : parsed.label}
@@ -1279,14 +1577,29 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       );
                     })}
 
-                    <td className="border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center font-bold text-indigo-700 bg-slate-50 lg:text-[11px]">
+                    <td
+                      title={`실제 출근 ${m.work}일${m.leave > 0 ? ` (연차 ${m.leave}일 제외)` : ''}`}
+                      className="border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold text-indigo-700 bg-slate-50 lg:text-[10.5px]"
+                    >
                       {m.work}
                     </td>
-                    <td className="border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center font-semibold text-slate-600 bg-slate-50 lg:text-[11px]">
+                    <td className="border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-semibold text-slate-600 bg-slate-50 lg:text-[10.5px]">
                       {m.off}
                     </td>
-                    <td className="border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center font-bold text-slate-800 bg-slate-50 lg:text-[11px]">
+                    <td className="border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold text-slate-800 bg-slate-50 lg:text-[10.5px]">
                       {m.night}
+                    </td>
+                    <td
+                      title={`실제 근무 ${m.work}일 / 목표 ${targetInfo.targetWorkdays}일${m.leave > 0 ? ` (연차 ${m.leave}일)` : ''}`}
+                      className={`border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold lg:text-[10.5px] ${
+                        targetDiff === 0
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : targetDiff > 0
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {targetDiff > 0 ? `+${targetDiff}` : targetDiff}
                     </td>
                   </tr>
                 );
@@ -1295,23 +1608,73 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <tr className="bg-slate-100 font-bold text-slate-700 sticky bottom-0 z-10">
                 <td
                   colSpan={2}
-                  title="주간·호실 등 야간 제외 출근 인원 (야간 인원) · 주(남색) 개인휴가 제외"
-                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-2 lg:py-1.5 text-center lg:text-[11px] sticky-col-shadow"
+                  title="상단: 주간·호실 등 야간 제외 출근(목표 10~12명) / 하단: 야간(목표 4명) / 최하단: 9-12-14 교차제약 검증"
+                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-1.5 text-center lg:text-[10.5px] sticky-col-shadow"
                 >
-                  일별 출근(야간)
+                  일별 검증
+                  <div className="text-[9.5px] font-medium text-slate-600">주(야) / 9-12-14</div>
                 </td>
-                {dailyTotals.map((t, idx) => (
-                  <td
-                    key={`tot-${idx}`}
-                    title={`야간 제외 출근 ${t.working - t.night}명 / 야간 ${t.night}명 (총 출근 ${t.working}명, 주·남색 개인휴가 제외)`}
-                    className="border border-slate-300 px-1 lg:px-0.5 py-1.5 text-center text-[11px] lg:text-[10px]"
-                  >
-                    <div className="text-slate-900">{t.working - t.night}</div>
-                    <div className="text-[10px] text-indigo-700">({t.night})</div>
-                  </td>
-                ))}
-                <td colSpan={3} className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[11px] lg:text-[10px] text-slate-600">
-                  합계
+                {dailyTotals.map((t, idx) => {
+                  const v = validation.daily[idx];
+                  const dayCount = t.working - t.night;
+                  const crossBad = v && v.crossIssues.length > 0;
+                  const crossOk = v && v.isDual91214Day && !crossBad;
+                  const tooltipParts = [
+                    `${idx + 1}일 주간(호실포함) ${dayCount}명 (목표 10~12명)`,
+                    `야간 ${t.night}명 (목표 4명)`,
+                  ];
+                  if (v && v.isDual91214Day) {
+                    tooltipParts.push(
+                      crossBad
+                        ? `교차제약 위반: ${v.crossIssues.map((c) => c.message).join(' / ')}`
+                        : '9-12-14 동시배정일 교차제약 정상'
+                    );
+                  }
+                  return (
+                    <td
+                      key={`tot-${idx}`}
+                      title={tooltipParts.join('\n')}
+                      className={`border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] ${
+                        v && (v.dayOutOfRange || v.nightOutOfRange)
+                          ? 'bg-rose-100'
+                          : crossBad
+                            ? 'bg-amber-100'
+                            : 'bg-slate-100'
+                      }`}
+                    >
+                      <div
+                        className={
+                          v && v.dayOutOfRange ? 'text-rose-700 font-extrabold' : 'text-emerald-800 font-bold'
+                        }
+                      >
+                        {dayCount}
+                      </div>
+                      <div
+                        className={
+                          v && v.nightOutOfRange
+                            ? 'text-[9.5px] text-rose-700 font-extrabold'
+                            : 'text-[9.5px] text-indigo-700'
+                        }
+                      >
+                        ({t.night})
+                      </div>
+                      {v && v.isDual91214Day && (
+                        <div
+                          className={`text-[9px] leading-none mt-0.5 font-bold ${
+                            crossBad ? 'text-rose-700' : crossOk ? 'text-emerald-700' : 'text-slate-400'
+                          }`}
+                        >
+                          {crossBad ? '!' : '✓'}
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+                <td
+                  colSpan={4}
+                  className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[10.5px] lg:text-[9.5px] text-slate-600"
+                >
+                  목표 {targetInfo.targetWorkdays}일
                 </td>
               </tr>
             </tbody>
@@ -1375,15 +1738,15 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <div className="grid grid-cols-1 gap-2">
                 {(
                   [
-                    // {
-                    //   value: 'auto',
-                    //   title: '자동 순환 편성 초안 생성 (추천)',
-                    //   desc: '조별 근무 패턴과 야간 후 휴무를 고려해 자동으로 초안을 채웁니다.',
-                    // },
                     {
                       value: 'copy',
                       title: '기존 월 근무표 복사',
                       desc: '선택한 월의 배정을 그대로 복사한 뒤 필요한 날짜만 수정합니다.',
+                    },
+                    {
+                      value: 'auto',
+                      title: '자동 생성',
+                      desc: '직전 월의 5일 순환 패턴과 전담·호실 분기 규칙(9-12-14 / 12-14 / 8)을 연계해 새 월을 자동 생성합니다.',
                     },
                     {
                       value: 'blank',
@@ -1414,6 +1777,64 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 ))}
               </div>
             </div>
+
+            {createMode === 'auto' && (() => {
+              const targetYm = `${newYear}-${String(newMonth).padStart(2, '0')}`;
+              const prevYm = getPreviousYearMonth(targetYm);
+              const hasExactPrev = months.some((m) => m.yearMonth === prevYm);
+              const targetHolidays = loadHolidaysForMonth(targetYm);
+              const targetCalc = computeMonthlyTargetInfo(targetYm, targetHolidays);
+              const flexNeeded = targetCalc.totalDays * 4;
+              const flexCapacity = 6 * targetCalc.targetWorkdays;
+              const shortDays = Math.max(0, flexNeeded - flexCapacity);
+              return (
+                <div className="space-y-2 p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 text-[11px] text-indigo-950">
+                  <div className="font-bold flex items-center justify-between gap-2">
+                    <span>
+                      전월 연계 기준: {formatYearMonthLabel(prevYm)}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
+                        hasExactPrev ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {hasExactPrev ? '직전 월 감지됨' : '직전 월 없음(대체 월 선택)'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 rounded-lg bg-white/80 border border-indigo-100 text-[10.5px]">
+                    <span className="font-bold text-indigo-900">
+                      최대 근무일수: <strong className="text-indigo-700">{targetCalc.targetWorkdays}일</strong>
+                    </span>
+                    <span className="text-slate-600">
+                      ({targetCalc.totalDays}일 − 토{targetCalc.saturdayCount}·일{targetCalc.sundayCount}·공휴일{targetCalc.weekdayHolidayCount}
+                      {targetCalc.allHolidayDays.length > 0 ? `: ${targetCalc.allHolidayDays.join(', ')}일` : ''})
+                    </span>
+                  </div>
+                  <p className="text-indigo-900/80 leading-relaxed">
+                    1~5조 [호실·호실·야·휴무·휴무] 1일씩 순차 지연 · 야간전담 16·17 · 18~23번은 최대 {targetCalc.targetWorkdays}일 기준(2~3근 1휴) ·
+                    22·23 동시근무 시 &lsquo;9-12-14&rsquo;(타인 &lsquo;8-9&rsquo;→&lsquo;8&rsquo;), 단독 &lsquo;12-14&rsquo;(타 근무자 1명 &lsquo;12-14&rsquo; 추가) · 연차 제외
+                  </p>
+                  {shortDays > 0 && (
+                    <div className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px]">
+                      18~23번 상한 {targetCalc.targetWorkdays}일(총 {flexCapacity}일) 우선 적용 시 주간 최소 10명(필요 {flexNeeded}일) 대비 {shortDays}일은 주간 9명으로 편성됩니다.
+                    </div>
+                  )}
+                  {!hasExactPrev && (
+                    <select
+                      value={copySourceYm}
+                      onChange={(e) => setCopySourceYm(e.target.value)}
+                      className="w-full min-h-[38px] px-2.5 py-1.5 border border-indigo-200 bg-white rounded-lg text-xs"
+                    >
+                      {months.map((m) => (
+                        <option key={m.yearMonth} value={m.yearMonth}>
+                          대체 기준: {formatYearMonthLabel(m.yearMonth)} ({m.staffCount}명)
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              );
+            })()}
 
             {createMode === 'copy' && (
               <div>

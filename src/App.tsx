@@ -26,13 +26,17 @@ import { MatrixView } from './components/MatrixView.tsx';
 import { PersonalView } from './components/PersonalView.tsx';
 import {
   formatYearMonthLabel,
-  generateAutoRotationStaff,
   getDaysInYearMonth,
   getStaffBaseName,
   normalizeShiftsLength,
   normalizeStaffGroup,
   SEED_DECEMBER_2026,
 } from './utils/scheduleHelpers.ts';
+import {
+  generateNextMonthSchedule,
+  getPreviousYearMonth,
+  loadHolidaysForMonth,
+} from './utils/autoSchedule.ts';
 import { auth, googleProvider } from './firebase.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import {
@@ -417,6 +421,7 @@ export default function App() {
       (params.sourceYearMonth && monthsMap[params.sourceYearMonth]) || currentSchedule || SEED_DECEMBER_2026;
 
     let staffRows: StaffScheduleRow[];
+    let createdNotes: string | undefined;
     if (params.mode === 'import' && params.staff) {
       staffRows = params.staff.map((s, idx) => {
         const safeId = Number.isInteger(s.id) && s.id >= 1 ? s.id : idx + 1;
@@ -433,10 +438,18 @@ export default function App() {
         shifts: normalizeShiftsLength(s.shifts, daysInMonth),
       }));
     } else if (params.mode === 'auto') {
-      staffRows = generateAutoRotationStaff(
-        source.staff.map((s) => ({ id: s.id, name: s.name, group: s.group })),
-        params.yearMonth
-      );
+      const exactPrevYm = getPreviousYearMonth(params.yearMonth);
+      const exactPrev = monthsMap[exactPrevYm];
+      const baseSchedule = exactPrev || source;
+      const holidays = loadHolidaysForMonth(params.yearMonth);
+      const generated = generateNextMonthSchedule({
+        targetYearMonth: params.yearMonth,
+        prevSchedule: baseSchedule,
+        usedExactPreviousMonth: Boolean(exactPrev),
+        holidays,
+      });
+      staffRows = generated.staff;
+      createdNotes = `자동 생성 · ${generated.summaryMessage}`;
     } else {
       staffRows = source.staff.map((s) => ({
         ...s,
@@ -449,6 +462,7 @@ export default function App() {
       title: params.title || `${formatYearMonthLabel(params.yearMonth)} 근무표`,
       status: params.status,
       updatedAt: new Date().toISOString(),
+      ...(createdNotes ? { notes: createdNotes } : {}),
       staff: staffRows,
     };
 
@@ -457,7 +471,7 @@ export default function App() {
     showToast(
       `${formatYearMonthLabel(params.yearMonth)} 근무표가 ${
         existed ? '기존 데이터를 삭제하고 새로 생성' : '생성'
-      }되었습니다.`
+      }되었습니다.${createdNotes ? ` (${createdNotes})` : ''}`
     );
     return { ok: true };
   };

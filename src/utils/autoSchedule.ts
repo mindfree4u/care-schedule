@@ -1,0 +1,1111 @@
+import type { DayWeekdayInfo, MonthlySchedule, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
+import {
+  getDaysInYearMonth,
+  getMonthWeekdays,
+  getStartDayOfWeek,
+  isPersonalLeaveShift,
+  normalizeStaffGroup,
+  parseShift,
+} from './scheduleHelpers.ts';
+
+export type FiveDaySlotType = 'unit' | 'night' | 'off';
+
+export interface GeneratedScheduleResult {
+  staff: StaffScheduleRow[];
+  sourceYearMonth: string;
+  usedExactPreviousMonth: boolean;
+  basePhase1: number; // 1조's slot on day 1 (0,1: 호실, 2: 야, 3,4: 휴무)
+  groupStartSlots: Record<string, FiveDaySlotType>;
+  targetWorkdays: number;
+  summaryMessage: string;
+}
+
+export interface CrossConstraintIssue {
+  day: number;
+  type: 'duplicate_12_14' | 'room_8_count' | 'unconverted_8_9' | 'single_12_14_count';
+  staffNames: string[];
+  message: string;
+}
+
+export interface LeaveReplacementGuide {
+  staffId: number;
+  staffName: string;
+  group: StaffGroup;
+  day: number;
+  shiftLabel: string;
+  dailyDayAfterLeave: number;
+  dailyNightAfterLeave: number;
+  candidates: Array<{ id: number; name: string; group: StaffGroup }>;
+  message: string;
+}
+
+export interface DailyValidationResult {
+  day: number;
+  working: number;
+  dayTotal: number; // 주 + 호실 + 교육 (야간 제외, 연차 제외)
+  dayOnly: number;
+  night: number;
+  unit: number;
+  dayOutOfRange: boolean; // < 10 or > 12
+  nightOutOfRange: boolean; // !== 4
+  isDual91214Day: boolean;
+  crossIssues: CrossConstraintIssue[];
+}
+
+export interface MonthlyTargetInfo {
+  totalDays: number;
+  saturdayCount: number;
+  sundayCount: number;
+  weekdayHolidayCount: number;
+  allHolidayDays: number[];
+  targetWorkdays: number;
+}
+
+const CORE_ROOMS = ['5-7', '3-4', '10-11', '1-2'] as const;
+const HOLIDAY_STORAGE_PREFIX = 'eben_schedule_holidays_';
+
+// Fixed solar Korean public holidays (month -> day[])
+const FIXED_KOREAN_HOLIDAYS: Record<number, number[]> = {
+  1: [1],   // 신정
+  3: [1],   // 삼일절
+  5: [5],   // 어린이날
+  6: [6],   // 현충일
+  8: [15],  // 광복절
+  10: [3, 9], // 개천절, 한글날
+  12: [25], // 성탄절
+};
+
+export function getPreviousYearMonth(yearMonth: string): string {
+  const [yStr, mStr] = yearMonth.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!y || !m || m < 1 || m > 12) return yearMonth;
+  if (m === 1) return `${y - 1}-12`;
+  return `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+export function getDefaultHolidaysForMonth(yearMonth: string): number[] {
+  const [, mStr] = yearMonth.split('-');
+  const m = Number(mStr);
+  const maxDay = getDaysInYearMonth(yearMonth);
+  const list = FIXED_KOREAN_HOLIDAYS[m] || [];
+  return list.filter((d) => d >= 1 && d <= maxDay);
+}
+
+export function loadHolidaysForMonth(yearMonth: string): number[] {
+  try {
+    const raw = localStorage.getItem(`${HOLIDAY_STORAGE_PREFIX}${yearMonth}`);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const maxDay = getDaysInYearMonth(yearMonth);
+        return Array.from(
+          new Set(
+            parsed
+              .map((v) => Number(v))
+              .filter((d) => Number.isInteger(d) && d >= 1 && d <= maxDay)
+          )
+        ).sort((a, b) => a - b);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return getDefaultHolidaysForMonth(yearMonth);
+}
+
+export function saveHolidaysForMonth(yearMonth: string, days: number[]): void {
+  try {
+    const maxDay = getDaysInYearMonth(yearMonth);
+    const clean = Array.from(
+      new Set(days.filter((d) => Number.isInteger(d) && d >= 1 && d <= maxDay))
+    ).sort((a, b) => a - b);
+    localStorage.setItem(`${HOLIDAY_STORAGE_PREFIX}${yearMonth}`, JSON.stringify(clean));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function computeMonthlyTargetInfo(
+  yearMonth: string,
+  holidays: number[]
+): MonthlyTargetInfo {
+  const weekdays = getMonthWeekdays(yearMonth);
+  const maxDay = weekdays.length;
+  const uniqueHolidays = Array.from(
+    new Set(holidays.filter((d) => Number.isInteger(d) && d >= 1 && d <= maxDay))
+  ).sort((a, b) => a - b);
+  const holidaySet = new Set(uniqueHolidays);
+
+  let saturdayCount = 0;
+  let sundayCount = 0;
+  let weekdayHolidayCount = 0;
+
+  for (const w of weekdays) {
+    if (w.dow === 6) saturdayCount++;
+    else if (w.dow === 0) sundayCount++;
+    else if (holidaySet.has(w.day)) weekdayHolidayCount++;
+  }
+
+  return {
+    totalDays: maxDay,
+    saturdayCount,
+    sundayCount,
+    weekdayHolidayCount,
+    allHolidayDays: uniqueHolidays,
+    targetWorkdays: Math.max(0, maxDay - saturdayCount - sundayCount - weekdayHolidayCount),
+  };
+}
+
+export function slotToType(slot: number): FiveDaySlotType {
+  const s = ((slot % 5) + 5) % 5;
+  if (s === 0 || s === 1) return 'unit';
+  if (s === 2) return 'night';
+  return 'off';
+}
+
+export function slotTypeLabel(t: FiveDaySlotType): string {
+  if (t === 'unit') return '호실';
+  if (t === 'night') return '야';
+  return '휴무';
+}
+
+function getGroupIndexFromId(id: number): number | null {
+  if (id >= 1 && id <= 3) return 1;
+  if (id >= 4 && id <= 6) return 2;
+  if (id >= 7 && id <= 9) return 3;
+  if (id >= 10 && id <= 12) return 4;
+  if (id >= 13 && id <= 15) return 5;
+  return null;
+}
+
+function isShiftTypeWork(raw: string | undefined): boolean {
+  const parsed = parseShift(raw);
+  return !parsed.isOff && !isPersonalLeaveShift(parsed);
+}
+
+/**
+ * Infers 1조's slot (0..4) on day 1 of the NEW month so that
+ * [호실, 호실, 야, 휴무, 휴무] continues seamlessly from the previous month's tail,
+ * honoring the stagger rule (group g is g-1 days behind group 1).
+ */
+export function inferGroup1Day1Phase(prevSchedule: MonthlySchedule): number {
+  const prevDays = getDaysInYearMonth(prevSchedule.yearMonth);
+  const windowSize = Math.min(10, prevDays);
+  const groupRows = prevSchedule.staff.filter((s) => getGroupIndexFromId(s.id) !== null);
+
+  if (groupRows.length === 0) return 0;
+
+  let bestPhase = 0;
+  let bestScore = -Infinity;
+
+  for (let phase1 = 0; phase1 < 5; phase1++) {
+    let score = 0;
+    for (const s of groupRows) {
+      const g = getGroupIndexFromId(s.id)!;
+      for (let d = 1; d <= windowSize; d++) {
+        const idx = prevDays - d;
+        const parsed = parseShift(s.shifts[idx]);
+        if (isPersonalLeaveShift(parsed)) continue;
+
+        const actualType: FiveDaySlotType = parsed.isOff
+          ? 'off'
+          : parsed.label === '야'
+            ? 'night'
+            : 'unit';
+        const predictedSlot = ((phase1 - (g - 1) - d) % 5 + 5) % 5;
+        const predictedType = slotToType(predictedSlot);
+
+        // Give stronger weight to recent days and to '야' anchors
+        const recencyWeight = d <= 5 ? 2.5 : 1.0;
+        const nightBonus = actualType === 'night' || predictedType === 'night' ? 1.5 : 1.0;
+        if (actualType === predictedType) {
+          score += recencyWeight * nightBonus;
+        } else {
+          score -= recencyWeight * (nightBonus * 0.5);
+        }
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestPhase = phase1;
+    }
+  }
+
+  return bestPhase;
+}
+
+function getTrailingWorkStreak(shifts: string[], maxDays: number): number {
+  const len = Math.min(shifts.length, maxDays);
+  let streak = 0;
+  for (let i = len - 1; i >= 0; i--) {
+    if (isShiftTypeWork(shifts[i])) streak++;
+    else break;
+  }
+  return streak;
+}
+
+function getPreferredRoomForStaff(staff: StaffScheduleRow, prevDays: number): string {
+  const counts = new Map<string, number>();
+  const len = Math.min(staff.shifts.length, prevDays);
+  for (let i = 0; i < len; i++) {
+    const p = parseShift(staff.shifts[i]);
+    if (p.isOff || isPersonalLeaveShift(p)) continue;
+    if (p.label === '야' || p.label === '주' || p.label === '교육' || p.label === '9-12-14') continue;
+    counts.set(p.label, (counts.get(p.label) || 0) + 1);
+  }
+  let best = '';
+  let bestCount = 0;
+  for (const [room, count] of counts.entries()) {
+    if (count > bestCount) {
+      best = room;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function generate2To3On1OffPattern(
+  daysInMonth: number,
+  initialStreak: number,
+  phaseOffset: number
+): boolean[] {
+  // Repeating pattern of 2-on/1-off and 3-on/1-off (7-day cycle: W, W, O, W, W, W, O)
+  // Average duty ratio = 5/7 (~71.4% ≈ 22 days in 31-day month)
+  const cycle = [true, true, false, true, true, true, false];
+  const result = new Array<boolean>(daysInMonth).fill(false);
+
+  // Align start index with previous month's trailing streak when valid
+  let startIdx = ((phaseOffset % 7) + 7) % 7;
+  if (initialStreak >= 3) {
+    startIdx = 6; // Force rest day 1 after 3+ consecutive workdays
+  } else if (initialStreak === 2) {
+    startIdx = phaseOffset % 2 === 0 ? 2 : 5; // Rest on day 1 or do 3rd workday then rest
+  } else if (initialStreak === 1) {
+    startIdx = phaseOffset % 2 === 0 ? 1 : 4;
+  }
+
+  for (let d = 0; d < daysInMonth; d++) {
+    result[d] = cycle[(startIdx + d) % 7];
+  }
+  return result;
+}
+
+/**
+ * Assigns distinct start offsets within the 7-day [W, W, O, W, W, W, O] cycle
+ * (2~3일 근무 후 1일 휴무) to the flex dedicated staff (18..23).
+ * Because there are exactly 2 rest days per 7-day cycle, assigning distinct
+ * offsets guarantees at most 2 flex staff are off on ANY day (4~5 working/day),
+ * which combines with the 6 group workers to keep daily daytime headcount strictly
+ * in [10, 11] with max consecutive work streak === 3.
+ */
+function assignDistinctFlexPatterns(
+  daysInMonth: number,
+  items: Array<{ id: number; trailingStreak: number; lastWorked: boolean; preferredOffset: number }>
+): Map<number, boolean[]> {
+  const cycle = [true, true, false, true, true, true, false];
+  const result = new Map<number, boolean[]>();
+  const usedOffsets = new Set<number>();
+
+  // Assign the most constrained workers (longest trailing streak) first
+  const ordered = [...items].sort((a, b) => b.trailingStreak - a.trailingStreak || a.id - b.id);
+
+  for (const item of ordered) {
+    let bestOffset = item.preferredOffset % 7;
+    let bestScore = -Infinity;
+
+    for (let offset = 0; offset < 7; offset++) {
+      // Strongly prefer unused offsets so at most 2 of 6 flex workers rest on any day
+      const duplicatePenalty = usedOffsets.has(offset) ? -1000 : 0;
+      const day1Works = cycle[offset];
+      const day2Works = cycle[(offset + 1) % 7];
+      const day3Works = cycle[(offset + 2) % 7];
+
+      // Compute hypothetical streak crossing the month boundary
+      let boundaryStreak = item.trailingStreak;
+      if (day1Works) {
+        boundaryStreak++;
+        if (day2Works) {
+          boundaryStreak++;
+          if (day3Works) boundaryStreak++;
+        }
+      }
+
+      let score = duplicatePenalty;
+      if (item.trailingStreak >= 3) {
+        // Must rest on day 1 if already worked 3+ days
+        score += day1Works ? -200 : 50;
+      } else if (item.trailingStreak === 2) {
+        // Prefer resting day 1 or working 1 more day (offset 1 -> streak 3, then rest)
+        score += !day1Works ? 40 : !day2Works ? 35 : -80;
+      } else if (item.trailingStreak === 1) {
+        // Prefer working day 1 (continuing a 2- or 3-day block)
+        score += day1Works && boundaryStreak <= 3 ? 35 : !day1Works ? -30 : -60;
+      } else {
+        // Rested yesterday -> prefer starting a fresh work block on day 1
+        score += day1Works ? 30 : -15;
+      }
+
+      // Mild tie-breaker toward preferred offset and keeping boundary streak <= 3
+      if (boundaryStreak > 3) score -= (boundaryStreak - 3) * 40;
+      if (offset === item.preferredOffset % 7) score += 2;
+      // Slightly prefer offsets with 21 or 22 workdays in 31-day months
+      score -= Math.abs(offset - item.preferredOffset) * 0.01;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestOffset = offset;
+      }
+    }
+
+    usedOffsets.add(bestOffset);
+    const pattern = new Array<boolean>(daysInMonth).fill(false);
+    for (let d = 0; d < daysInMonth; d++) {
+      pattern[d] = cycle[(bestOffset + d) % 7];
+    }
+    result.set(item.id, pattern);
+  }
+
+  return result;
+}
+
+function getWorkStreakEndingBefore(workMap: boolean[], dayIdx: number): number {
+  let s = 0;
+  for (let i = dayIdx - 1; i >= 0; i--) {
+    if (workMap[i]) s++;
+    else break;
+  }
+  return s;
+}
+
+function getWorkStreakStartingAfter(workMap: boolean[], dayIdx: number): number {
+  let s = 0;
+  for (let i = dayIdx + 1; i < workMap.length; i++) {
+    if (workMap[i]) s++;
+    else break;
+  }
+  return s;
+}
+
+function countTrue(arr: boolean[]): number {
+  let c = 0;
+  for (const v of arr) if (v) c++;
+  return c;
+}
+
+function pickBestRoomAssignment(
+  dayWorkers: Array<{ id: number; preferredRoom: string; usedRooms: Map<string, number> }>,
+  isDual91214: boolean,
+  hasSingle1214: boolean
+): Map<number, string> {
+  const result = new Map<number, string>();
+  const workerCount = dayWorkers.length;
+  if (workerCount === 0) return result;
+
+  // Build ordered required room slots according to day constraint
+  const requiredPool: string[] = [];
+  if (isDual91214) {
+    // 22·23 both assigned '9-12-14' -> '8' MUST appear EXACTLY ONCE; NO '12-14'; NO '8-9'
+    requiredPool.push('8');
+    const fillOrder = ['5-7', '3-4', '10-11', '1-2'];
+    for (let i = 0; requiredPool.length < workerCount; i++) {
+      requiredPool.push(fillOrder[i % fillOrder.length]);
+    }
+  } else if (hasSingle1214) {
+    // 22 or 23 is '12-14' alone -> ALSO assign '12-14' to EXACTLY 1 other worker that day
+    requiredPool.push('12-14');
+    const fillOrder = ['8-9', '5-7', '3-4', '10-11', '1-2'];
+    for (let i = 0; requiredPool.length < workerCount; i++) {
+      requiredPool.push(fillOrder[i % fillOrder.length]);
+    }
+  } else {
+    // Neither 22 nor 23 working -> cover all 6 rooms including '12-14'
+    const fillOrder = ['12-14', '8-9', '5-7', '3-4', '10-11', '1-2'];
+    for (let i = 0; requiredPool.length < workerCount; i++) {
+      requiredPool.push(fillOrder[i % fillOrder.length]);
+    }
+  }
+
+  // Assign each required room greedily to best-matching unassigned worker
+  const remainingWorkers = [...dayWorkers];
+  const roomsToAssign = [...requiredPool];
+
+  // Assign unique priority rooms first ('8' on dual days, '12-14' on none days, '8-9' on non-dual days)
+  const assignRoom = (room: string) => {
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    for (let i = 0; i < remainingWorkers.length; i++) {
+      const w = remainingWorkers[i];
+      let pref = w.preferredRoom;
+      if (isDual91214 && pref === '8-9') pref = '8';
+      if (isDual91214 && pref === '12-14') pref = '5-7';
+
+      let score = 0;
+      if (pref === room) score += 100;
+      else if (room === '8' && w.preferredRoom === '8-9') score += 90;
+      else if (room === '8-9' && w.preferredRoom === '8') score += 90;
+
+      // Mildly balance repeated assignments if not matching preferred room
+      const prevUsed = w.usedRooms.get(room) || 0;
+      score -= prevUsed * 0.5;
+      // Tie-break slightly by lower worker id order for deterministic output
+      score -= w.id * 0.001;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    const chosen = remainingWorkers.splice(bestIdx, 1)[0];
+    result.set(chosen.id, room);
+    chosen.usedRooms.set(room, (chosen.usedRooms.get(room) || 0) + 1);
+  };
+
+  for (const room of roomsToAssign) {
+    if (remainingWorkers.length === 0) break;
+    assignRoom(room);
+  }
+
+  return result;
+}
+
+export function generateNextMonthSchedule(params: {
+  targetYearMonth: string;
+  prevSchedule: MonthlySchedule;
+  usedExactPreviousMonth: boolean;
+  holidays: number[];
+}): GeneratedScheduleResult {
+  const { targetYearMonth, prevSchedule, usedExactPreviousMonth, holidays } = params;
+  const daysInMonth = getDaysInYearMonth(targetYearMonth);
+  const prevDays = getDaysInYearMonth(prevSchedule.yearMonth);
+  const targetInfo = computeMonthlyTargetInfo(targetYearMonth, holidays);
+
+  // Preserve roster order sorted by id and enforce canonical group names for 1..23
+  const roster = [...prevSchedule.staff].sort((a, b) => a.id - b.id);
+  const basePhase1 = inferGroup1Day1Phase(prevSchedule);
+
+  const shiftsById = new Map<number, string[]>();
+  const preferredRoomById = new Map<number, string>();
+  const usedRoomsById = new Map<number, Map<string, number>>();
+  const workBoolById = new Map<number, boolean[]>();
+
+  for (const s of roster) {
+    shiftsById.set(s.id, new Array<string>(daysInMonth).fill(''));
+    preferredRoomById.set(s.id, getPreferredRoomForStaff(s, prevDays));
+    usedRoomsById.set(s.id, new Map<string, number>());
+    workBoolById.set(s.id, new Array<boolean>(daysInMonth).fill(false));
+  }
+
+  // 1) Groups 1~5 (IDs 1..15): strict 5-day cycle [호실, 호실, 야, 휴무, 휴무], staggered +1 day per group
+  const groupStartSlots: Record<string, FiveDaySlotType> = {};
+  for (let g = 1; g <= 5; g++) {
+    const gStartSlot = ((basePhase1 - (g - 1)) % 5 + 5) % 5;
+    groupStartSlots[`${g}조`] = slotToType(gStartSlot);
+  }
+
+  for (const s of roster) {
+    const g = getGroupIndexFromId(s.id);
+    if (g === null) continue;
+    const gStartSlot = ((basePhase1 - (g - 1)) % 5 + 5) % 5;
+    const shifts = shiftsById.get(s.id)!;
+    const wb = workBoolById.get(s.id)!;
+    for (let d = 0; d < daysInMonth; d++) {
+      const t = slotToType((gStartSlot + d) % 5);
+      if (t === 'night') {
+        shifts[d] = '야';
+        wb[d] = true;
+      } else if (t === 'unit') {
+        shifts[d] = '__UNIT__';
+        wb[d] = true;
+      } else {
+        shifts[d] = '';
+        wb[d] = false;
+      }
+    }
+  }
+
+  // 2) Night-only dedicated staff (IDs 16, 17): strictly 1 '야' per day so total night === 4
+  const nightDedicated = roster.filter((s) => s.id === 16 || s.id === 17);
+  if (nightDedicated.length === 2) {
+    const [n1, n2] = nightDedicated;
+    const last1Worked = isShiftTypeWork(n1.shifts[prevDays - 1]);
+    const last2Worked = isShiftTypeWork(n2.shifts[prevDays - 1]);
+    const streak1 = getTrailingWorkStreak(n1.shifts, prevDays);
+    const streak2 = getTrailingWorkStreak(n2.shifts, prevDays);
+    // Start with the one who rested yesterday or has the shorter trailing streak
+    let firstWorksDay1 = true;
+    if (last1Worked && !last2Worked) firstWorksDay1 = false;
+    else if (!last1Worked && last2Worked) firstWorksDay1 = true;
+    else firstWorksDay1 = streak1 > streak2 ? false : true;
+
+    const s1 = shiftsById.get(n1.id)!;
+    const s2 = shiftsById.get(n2.id)!;
+    const wb1 = workBoolById.get(n1.id)!;
+    const wb2 = workBoolById.get(n2.id)!;
+
+    for (let d = 0; d < daysInMonth; d++) {
+      const assignFirst = d % 2 === 0 ? firstWorksDay1 : !firstWorksDay1;
+      if (assignFirst) {
+        s1[d] = '야';
+        wb1[d] = true;
+        s2[d] = '';
+        wb2[d] = false;
+      } else {
+        s1[d] = '';
+        wb1[d] = false;
+        s2[d] = '야';
+        wb2[d] = true;
+      }
+    }
+  } else if (nightDedicated.length === 1) {
+    const n1 = nightDedicated[0];
+    const s1 = shiftsById.get(n1.id)!;
+    const wb1 = workBoolById.get(n1.id)!;
+    for (let d = 0; d < daysInMonth; d++) {
+      s1[d] = '야';
+      wb1[d] = true;
+    }
+  }
+
+  // 3) Day-only dedicated (18, 19) & Room-only dedicated (20, 21, 22, 23):
+  //    '2~3일 근무 후 1일 휴무' staggered patterns
+  const flexConfigs: Array<{ id: number; phaseOffset: number }> = [
+    { id: 18, phaseOffset: 0 },
+    { id: 19, phaseOffset: 3 },
+    { id: 20, phaseOffset: 1 },
+    { id: 21, phaseOffset: 4 },
+    { id: 22, phaseOffset: 2 },
+    { id: 23, phaseOffset: 5 },
+  ];
+
+  const flexItems: Array<{ id: number; trailingStreak: number; lastWorked: boolean; preferredOffset: number }> = [];
+  const flexIdsPresent: number[] = [];
+  for (const cfg of flexConfigs) {
+    const s = roster.find((r) => r.id === cfg.id);
+    if (!s) continue;
+    flexIdsPresent.push(s.id);
+    flexItems.push({
+      id: s.id,
+      trailingStreak: getTrailingWorkStreak(s.shifts, prevDays),
+      lastWorked: isShiftTypeWork(s.shifts[prevDays - 1]),
+      preferredOffset: cfg.phaseOffset,
+    });
+  }
+  const distinctPatterns = assignDistinctFlexPatterns(daysInMonth, flexItems);
+  for (const [id, pattern] of distinctPatterns.entries()) {
+    workBoolById.set(id, pattern);
+  }
+
+  // Any extra custom staff (>23) keep a gentle 2~3 on / 1 off pattern
+  for (const s of roster) {
+    if (s.id <= 23) continue;
+    const streak = getTrailingWorkStreak(s.shifts, prevDays);
+    const pattern = generate2To3On1OffPattern(daysInMonth, streak, s.id % 7);
+    workBoolById.set(s.id, pattern);
+  }
+
+  // 4) Enforce monthly max workdays (= totalDays - sat - sun - weekdayHolidays)
+  //    on non-group / non-night staff (18..23 and >23), while balancing daily
+  //    daytime headcount as close as mathematically possible to [10, 12] and
+  //    preserving the 2~3일 근무 / 1일 휴무 rhythm (streak <= 3).
+  const maxWorkdays = Math.min(daysInMonth, targetInfo.targetWorkdays);
+  const cappedIds = [...flexIdsPresent, ...roster.filter((s) => s.id > 23).map((s) => s.id)];
+  const trailingStreakById = new Map<number, number>();
+  for (const s of roster) {
+    trailingStreakById.set(s.id, getTrailingWorkStreak(s.shifts, prevDays));
+  }
+
+  const getDayHeadcount = (d: number): number => {
+    let count = 0;
+    for (const s of roster) {
+      if (s.id === 16 || s.id === 17) continue;
+      const g = getGroupIndexFromId(s.id);
+      if (g !== null) {
+        if (shiftsById.get(s.id)![d] === '__UNIT__') count++;
+      } else {
+        if (workBoolById.get(s.id)![d]) count++;
+      }
+    }
+    return count;
+  };
+
+  const getBoundaryStreakAt = (id: number, wb: boolean[], d: number): number => {
+    const before = getWorkStreakEndingBefore(wb, d);
+    const prevCarry = d - before === 0 ? trailingStreakById.get(id) || 0 : 0;
+    const after = getWorkStreakStartingAfter(wb, d);
+    return prevCarry + before + 1 + after;
+  };
+
+  const getMaxLocalStreak = (id: number, wb: boolean[]): number => {
+    let maxS = 0;
+    let cur = trailingStreakById.get(id) || 0;
+    for (let i = 0; i < wb.length; i++) {
+      if (wb[i]) {
+        cur++;
+        if (cur > maxS) maxS = cur;
+      } else {
+        cur = 0;
+      }
+    }
+    return maxS;
+  };
+
+  // Phase 4a: Trim any capped worker exceeding maxWorkdays down to maxWorkdays
+  // Round-robin one trim at a time so headcount drops evenly across workers
+  let trimMade = true;
+  while (trimMade) {
+    trimMade = false;
+    const overWorkers = cappedIds
+      .filter((id) => countTrue(workBoolById.get(id)!) > maxWorkdays)
+      .sort((a, b) => countTrue(workBoolById.get(b)!) - countTrue(workBoolById.get(a)!) || a - b);
+
+    if (overWorkers.length === 0) break;
+    trimMade = true;
+    const id = overWorkers[0];
+    const wb = workBoolById.get(id)!;
+
+    let bestDay = -1;
+    let bestScore = -Infinity;
+    for (let d = 0; d < daysInMonth; d++) {
+      if (!wb[d]) continue;
+      const curCount = getDayHeadcount(d);
+      const prevOff = d > 0 && !wb[d - 1];
+      const nextOff = d < daysInMonth - 1 && !wb[d + 1];
+      const adjOffCount = (prevOff ? 1 : 0) + (nextOff ? 1 : 0);
+      const streakAtD = getBoundaryStreakAt(id, wb, d);
+      const neighborUnder10 =
+        (d > 0 && getDayHeadcount(d - 1) < 10 ? 1 : 0) +
+        (d < daysInMonth - 1 && getDayHeadcount(d + 1) < 10 ? 1 : 0);
+
+      let score = 0;
+      // Strongly prefer trimming from days with highest daytime headcount
+      if (curCount >= 12) score += 1000;
+      else if (curCount === 11) score += 600;
+      else if (curCount === 10) score += 200;
+      else score -= (10 - curCount) * 500;
+
+      // Prefer breaking up longer streaks (>= 3) first
+      if (streakAtD >= 4) score += 180;
+      else if (streakAtD === 3) score += 70;
+      else if (streakAtD === 2) score += 15;
+
+      // Prefer single rest days over creating 2+ consecutive off days
+      score -= adjOffCount * 110;
+      // Spread any < 10 days apart so they don't cluster consecutively
+      score -= neighborUnder10 * 40;
+      // Slight penalty to avoid turning off an isolated single workday inside 2 offs
+      if (prevOff && nextOff) score -= 60;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestDay = d;
+      }
+    }
+
+    if (bestDay !== -1) {
+      wb[bestDay] = false;
+    } else {
+      break;
+    }
+  }
+
+  // Phase 4b: Top up any capped worker below maxWorkdays up to maxWorkdays
+  let addMade = true;
+  while (addMade) {
+    addMade = false;
+    const underWorkers = cappedIds
+      .filter((id) => countTrue(workBoolById.get(id)!) < maxWorkdays)
+      .sort((a, b) => countTrue(workBoolById.get(a)!) - countTrue(workBoolById.get(b)!) || a - b);
+
+    if (underWorkers.length === 0) break;
+    addMade = true;
+    const id = underWorkers[0];
+    const wb = workBoolById.get(id)!;
+
+    let bestDay = -1;
+    let bestScore = -Infinity;
+    for (let d = 0; d < daysInMonth; d++) {
+      if (wb[d]) continue;
+      const curCount = getDayHeadcount(d);
+      const streakAtD = getBoundaryStreakAt(id, wb, d);
+
+      let score = 0;
+      // Strongly prefer raising lowest daytime headcount days first
+      if (curCount < 10) score += 1000 + (10 - curCount) * 200;
+      else if (curCount === 10) score += 400;
+      else if (curCount === 11) score += 100;
+      else score -= (curCount - 11) * 500;
+
+      // Strongly keep streaks <= 3
+      if (streakAtD >= 6) score -= 800;
+      else if (streakAtD === 5) score -= 350;
+      else if (streakAtD === 4) score -= 180;
+      else score += 60;
+
+      // Mild bonus if this day is currently inside a 2+ day rest gap
+      const prevOff = d > 0 && !wb[d - 1];
+      const nextOff = d < daysInMonth - 1 && !wb[d + 1];
+      if (prevOff && nextOff) score += 35;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestDay = d;
+      }
+    }
+
+    if (bestDay !== -1) {
+      wb[bestDay] = true;
+    } else {
+      break;
+    }
+  }
+
+  // Phase 4c: Swap-balance within capped workers (keeps every worker's total EXACTLY maxWorkdays)
+  // Moves shifts from high-headcount days (> 10 or > low+1) to low-headcount days (< 10 or < high-1)
+  for (let pass = 0; pass < 60; pass++) {
+    const counts = Array.from({ length: daysInMonth }, (_, d) => getDayHeadcount(d));
+    const minCount = Math.min(...counts);
+    const maxCount = Math.max(...counts);
+    if (maxCount - minCount <= 1) break;
+
+    let lowDay = -1;
+    let highDay = -1;
+    for (let d = 0; d < daysInMonth; d++) {
+      if (counts[d] === minCount && lowDay === -1) lowDay = d;
+      if (counts[d] === maxCount && highDay === -1) highDay = d;
+    }
+    if (lowDay === -1 || highDay === -1) break;
+
+    let bestSwapId: number | null = null;
+    let bestSwapScore = -Infinity;
+    for (const id of cappedIds) {
+      const wb = workBoolById.get(id)!;
+      if (!wb[highDay] || wb[lowDay]) continue;
+      const beforeMax = getMaxLocalStreak(id, wb);
+      wb[highDay] = false;
+      wb[lowDay] = true;
+      const afterMax = getMaxLocalStreak(id, wb);
+      wb[lowDay] = false;
+      wb[highDay] = true;
+
+      if (afterMax > 3 && afterMax > beforeMax) continue;
+      let score = 0;
+      if (afterMax <= 3) score += 100;
+      score -= Math.max(0, afterMax - beforeMax) * 50;
+      // Tie-break slightly by favoring single off-days
+      const prevOffHigh = highDay > 0 && !wb[highDay - 1];
+      const nextOffHigh = highDay < daysInMonth - 1 && !wb[highDay + 1];
+      score -= ((prevOffHigh ? 1 : 0) + (nextOffHigh ? 1 : 0)) * 10;
+
+      if (score > bestSwapScore) {
+        bestSwapScore = score;
+        bestSwapId = id;
+      }
+    }
+
+    if (bestSwapId === null) break;
+    const wb = workBoolById.get(bestSwapId)!;
+    wb[highDay] = false;
+    wb[lowDay] = true;
+  }
+
+  // 5) Write day shifts for 18, 19 ('주') and 22, 23 ('9-12-14' or '12-14' branching rule)
+  for (const d of Array.from({ length: daysInMonth }, (_, i) => i)) {
+    const row18 = roster.find((r) => r.id === 18);
+    const row19 = roster.find((r) => r.id === 19);
+    if (row18) {
+      shiftsById.get(18)![d] = workBoolById.get(18)![d] ? '주' : '';
+    }
+    if (row19) {
+      shiftsById.get(19)![d] = workBoolById.get(19)![d] ? '주' : '';
+    }
+
+    const has22 = roster.some((r) => r.id === 22);
+    const has23 = roster.some((r) => r.id === 23);
+    const w22 = has22 ? workBoolById.get(22)![d] : false;
+    const w23 = has23 ? workBoolById.get(23)![d] : false;
+
+    const isDual91214 = w22 && w23;
+    const hasSingle1214 = (w22 && !w23) || (!w22 && w23);
+
+    if (has22) {
+      shiftsById.get(22)![d] = w22 ? (isDual91214 ? '9-12-14' : '12-14') : '';
+    }
+    if (has23) {
+      shiftsById.get(23)![d] = w23 ? (isDual91214 ? '9-12-14' : '12-14') : '';
+    }
+
+    // Collect room workers for this day (1~15 on '__UNIT__', 20~21 working, any >23 working)
+    const dayRoomWorkers: Array<{ id: number; preferredRoom: string; usedRooms: Map<string, number> }> = [];
+    for (const s of roster) {
+      const g = getGroupIndexFromId(s.id);
+      if (g !== null) {
+        if (shiftsById.get(s.id)![d] === '__UNIT__') {
+          dayRoomWorkers.push({
+            id: s.id,
+            preferredRoom: preferredRoomById.get(s.id) || CORE_ROOMS[s.id % CORE_ROOMS.length],
+            usedRooms: usedRoomsById.get(s.id)!,
+          });
+        }
+      } else if (s.id === 20 || s.id === 21) {
+        if (workBoolById.get(s.id)![d]) {
+          dayRoomWorkers.push({
+            id: s.id,
+            preferredRoom: preferredRoomById.get(s.id) || CORE_ROOMS[s.id % CORE_ROOMS.length],
+            usedRooms: usedRoomsById.get(s.id)!,
+          });
+        }
+      } else if (s.id > 23) {
+        if (workBoolById.get(s.id)![d]) {
+          dayRoomWorkers.push({
+            id: s.id,
+            preferredRoom: preferredRoomById.get(s.id) || '주',
+            usedRooms: usedRoomsById.get(s.id)!,
+          });
+        }
+      }
+    }
+
+    const assigned = pickBestRoomAssignment(dayRoomWorkers, isDual91214, hasSingle1214);
+    for (const [id, room] of assigned.entries()) {
+      shiftsById.get(id)![d] = room;
+    }
+  }
+
+  const finalStaff: StaffScheduleRow[] = roster.map((s) => ({
+    id: s.id,
+    name: s.name,
+    group: normalizeStaffGroup(s.group, s.id),
+    shifts: shiftsById.get(s.id)!,
+  }));
+
+  const slotSummary = [1, 2, 3, 4, 5]
+    .map((g) => `${g}조 ${slotTypeLabel(groupStartSlots[`${g}조`])}`)
+    .join(' · ');
+
+  return {
+    staff: finalStaff,
+    sourceYearMonth: prevSchedule.yearMonth,
+    usedExactPreviousMonth,
+    basePhase1,
+    groupStartSlots,
+    targetWorkdays: targetInfo.targetWorkdays,
+    summaryMessage: `${prevSchedule.yearMonth} 말일 연계 · 최대 ${maxWorkdays}일 (${slotSummary})`,
+  };
+}
+
+function getBaseName(name: string): string {
+  return name.replace(/\s*\(\d+\)\s*$/, '').trim() || name.trim();
+}
+
+export function validateScheduleConstraints(
+  staff: StaffScheduleRow[],
+  yearMonth: string
+): {
+  daily: DailyValidationResult[];
+  leaveGuides: LeaveReplacementGuide[];
+  dayOutOfRangeDays: number[];
+  nightOutOfRangeDays: number[];
+  crossIssueDays: number[];
+} {
+  const daysInMonth = getDaysInYearMonth(yearMonth);
+  const daily: DailyValidationResult[] = [];
+  const leaveGuides: LeaveReplacementGuide[] = [];
+  const dayOutOfRangeDays: number[] = [];
+  const nightOutOfRangeDays: number[] = [];
+  const crossIssueDays: number[] = [];
+
+  for (let i = 0; i < daysInMonth; i++) {
+    const day = i + 1;
+    let working = 0;
+    let dayOnly = 0;
+    let night = 0;
+    let unit = 0;
+
+    const leaveRowsToday: Array<{ s: StaffScheduleRow; label: string }> = [];
+    const staff22Parsed = staff.find((s) => s.id === 22) ? parseShift(staff.find((s) => s.id === 22)!.shifts[i]) : null;
+    const staff23Parsed = staff.find((s) => s.id === 23) ? parseShift(staff.find((s) => s.id === 23)!.shifts[i]) : null;
+    const isDual91214Day =
+      !!staff22Parsed &&
+      !!staff23Parsed &&
+      !isPersonalLeaveShift(staff22Parsed) &&
+      !isPersonalLeaveShift(staff23Parsed) &&
+      staff22Parsed.label === '9-12-14' &&
+      staff23Parsed.label === '9-12-14';
+
+    const is22_1214 =
+      !!staff22Parsed && !isPersonalLeaveShift(staff22Parsed) && staff22Parsed.label === '12-14';
+    const is23_1214 =
+      !!staff23Parsed && !isPersonalLeaveShift(staff23Parsed) && staff23Parsed.label === '12-14';
+    const isSingle1214Day = !isDual91214Day && (is22_1214 || is23_1214);
+
+    const dup1214Names: string[] = [];
+    const other1214Names: string[] = [];
+    const room8Names: string[] = [];
+    const room89Names: string[] = [];
+
+    for (const s of staff) {
+      const parsed = parseShift(s.shifts[i]);
+      if (parsed.isOff) continue;
+      if (isPersonalLeaveShift(parsed)) {
+        leaveRowsToday.push({ s, label: parsed.label });
+        continue;
+      }
+
+      working++;
+      if (parsed.label === '야') {
+        night++;
+      } else if (parsed.label === '주') {
+        dayOnly++;
+      } else {
+        unit++;
+      }
+
+      if (isDual91214Day) {
+        if (s.id <= 21 && parsed.label === '12-14') {
+          dup1214Names.push(getBaseName(s.name));
+        }
+        if (parsed.label === '8') {
+          room8Names.push(getBaseName(s.name));
+        }
+        if (parsed.label === '8-9') {
+          room89Names.push(getBaseName(s.name));
+        }
+      } else if (isSingle1214Day) {
+        if (s.id !== 22 && s.id !== 23 && parsed.label === '12-14') {
+          other1214Names.push(getBaseName(s.name));
+        }
+      }
+    }
+
+    const dayTotal = working - night;
+    const dayOutOfRange = dayTotal < 10 || dayTotal > 12;
+    const nightOutOfRange = night !== 4;
+    if (dayOutOfRange) dayOutOfRangeDays.push(day);
+    if (nightOutOfRange) nightOutOfRangeDays.push(day);
+
+    const crossIssues: CrossConstraintIssue[] = [];
+    if (isDual91214Day) {
+      if (dup1214Names.length > 0) {
+        crossIssues.push({
+          day,
+          type: 'duplicate_12_14',
+          staffNames: dup1214Names,
+          message: `${day}일 22·23번 '9-12-14' 동시 배정일 — 타인 '12-14' 중복(${dup1214Names.join(', ')})`,
+        });
+      }
+      if (room89Names.length > 0) {
+        crossIssues.push({
+          day,
+          type: 'unconverted_8_9',
+          staffNames: room89Names,
+          message: `${day}일 '8-9' → '8' 변환 필요(${room89Names.join(', ')})`,
+        });
+      }
+      if (room8Names.length !== 1) {
+        crossIssues.push({
+          day,
+          type: 'room_8_count',
+          staffNames: room8Names,
+          message: `${day}일 '8'호 배정 ${room8Names.length}명 (목표 1명${
+            room8Names.length > 0 ? `: ${room8Names.join(', ')}` : ''
+          })`,
+        });
+      }
+    } else if (isSingle1214Day && other1214Names.length !== 1) {
+      crossIssues.push({
+        day,
+        type: 'single_12_14_count',
+        staffNames: other1214Names,
+        message: `${day}일 22·23번 단독 '12-14' 배정일 — 타 근무자 '12-14' 배정 ${other1214Names.length}명 (목표 1명${
+          other1214Names.length > 0 ? `: ${other1214Names.join(', ')}` : ''
+        })`,
+      });
+    }
+    if (crossIssues.length > 0) crossIssueDays.push(day);
+
+    // Build replacement guides for any 연차 / 주(남색) on this day
+    if (leaveRowsToday.length > 0) {
+      for (const lv of leaveRowsToday) {
+        const isNightRole = lv.s.id === 16 || lv.s.id === 17;
+        const candidates = staff
+          .filter((cand) => {
+            if (cand.id === lv.s.id) return false;
+            const cParsed = parseShift(cand.shifts[i]);
+            if (!cParsed.isOff) return false;
+            // Avoid suggesting someone who worked night yesterday for a day slot
+            const prevParsed = i > 0 ? parseShift(cand.shifts[i - 1]) : null;
+            if (!isNightRole && prevParsed && !prevParsed.isOff && prevParsed.label === '야') {
+              return false;
+            }
+            if (isNightRole) {
+              return cand.id === 16 || cand.id === 17 || getGroupIndexFromId(cand.id) !== null;
+            }
+            return cand.id !== 16 && cand.id !== 17;
+          })
+          .sort((a, b) => {
+            // Prioritize same group/role first
+            const sameGrpA = a.group === lv.s.group ? 0 : 1;
+            const sameGrpB = b.group === lv.s.group ? 0 : 1;
+            if (sameGrpA !== sameGrpB) return sameGrpA - sameGrpB;
+            return a.id - b.id;
+          })
+          .slice(0, 3)
+          .map((c) => ({ id: c.id, name: getBaseName(c.name), group: c.group }));
+
+        const statusNote =
+          dayTotal < 10
+            ? `주간 ${dayTotal}명(목표 10명 미달)`
+            : night < 4
+              ? `야간 ${night}명(목표 4명 미달)`
+              : `주간 ${dayTotal}명 · 야간 ${night}명`;
+        const candText =
+          candidates.length > 0
+            ? `대체 후보: ${candidates.map((c) => `${c.name}(${c.group})`).join(', ')}`
+            : '대체 가능한 휴무 인원이 없습니다.';
+
+        leaveGuides.push({
+          staffId: lv.s.id,
+          staffName: getBaseName(lv.s.name),
+          group: lv.s.group,
+          day,
+          shiftLabel: lv.label === '주' ? '연차(주)' : lv.label,
+          dailyDayAfterLeave: dayTotal,
+          dailyNightAfterLeave: night,
+          candidates,
+          message: `${day}일 ${getBaseName(lv.s.name)}(${lv.s.group}) ${lv.label === '주' ? '연차(주)' : lv.label} — ${statusNote} · ${candText}`,
+        });
+      }
+    }
+
+    daily.push({
+      day,
+      working,
+      dayTotal,
+      dayOnly,
+      night,
+      unit,
+      dayOutOfRange,
+      nightOutOfRange,
+      isDual91214Day,
+      crossIssues,
+    });
+  }
+
+  return {
+    daily,
+    leaveGuides,
+    dayOutOfRangeDays,
+    nightOutOfRangeDays,
+    crossIssueDays,
+  };
+}
+
+export function getWeekdayLabel(yearMonth: string, day: number): DayWeekdayInfo | null {
+  const days = getDaysInYearMonth(yearMonth);
+  if (day < 1 || day > days) return null;
+  const startDow = getStartDayOfWeek(yearMonth);
+  const dow = (startDow + day - 1) % 7;
+  const labels = ['일', '월', '화', '수', '목', '금', '토'];
+  return { day, dow, label: labels[dow] };
+}
