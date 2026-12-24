@@ -36,7 +36,9 @@ import {
   annualLeaveEntriesToRecord,
   BOOTSTRAP_ADMIN_EMAIL,
   getAnnualLeavesFromFirestore,
+  getCustomShiftCodesFromFirestore,
   saveAnnualLeavesToFirestore,
+  saveCustomShiftCodesToFirestore,
   VALID_UID_RE,
   type AdminRequestDoc,
   type AdminUserDoc,
@@ -172,6 +174,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     day: number;
     rect: { top: number; bottom: number; left: number; width: number };
   } | null>(null);
+  const pendingVacationClearsRef = useRef<Set<string>>(new Set());
   const [loadingAnnualLeaves, setLoadingAnnualLeaves] = useState(false);
   const [savingAnnualLeaves, setSavingAnnualLeaves] = useState(false);
   const [annualLeaveError, setAnnualLeaveError] = useState<string | null>(null);
@@ -182,6 +185,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const [inspectDraftCode, setInspectDraftCode] = useState<string>('');
   const [inspectCustomCode, setInspectCustomCode] = useState<string>('');
   const [inspectDraftHighlight, setInspectDraftHighlight] = useState<ShiftHighlight>(null);
+  const [customShiftCodes, setCustomShiftCodes] = useState<string[]>([]);
 
   const [newYear, setNewYear] = useState(() => {
     const [y, m] = currentSchedule.yearMonth.split('-').map(Number);
@@ -240,6 +244,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     setDraft(currentSchedule);
     setUndoStack([]);
     setDirty(false);
+    pendingVacationClearsRef.current.clear();
     // setPatternStaffId(currentSchedule.staff[0]?.id ?? 1);
     // setPatternStartDay(1);
     // setPatternEndDay(getDaysInYearMonth(currentSchedule.yearMonth));
@@ -268,6 +273,63 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       window.removeEventListener('resize', handleResize);
     };
   }, [vacationPickerCell]);
+
+  useEffect(() => {
+    if (!firebaseUser || !isAdmin) {
+      setCustomShiftCodes([]);
+      return;
+    }
+    let cancelled = false;
+    getCustomShiftCodesFromFirestore()
+      .then((codes) => {
+        if (cancelled) return;
+        const builtin = new Set(SHIFT_PRESETS.filter((p) => p.code !== '').map((p) => p.code));
+        setCustomShiftCodes(codes.filter((c) => !builtin.has(c)));
+      })
+      .catch(() => {
+        // Keep current state silently on transient read errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, isAdmin]);
+
+  const handleDeleteCustomShiftCode = async (code: string) => {
+    const next = customShiftCodes.filter((c) => c !== code);
+    setCustomShiftCodes(next);
+    if (inspectDraftCode === code) {
+      setInspectDraftCode('');
+      setInspectDraftHighlight(null);
+    }
+    if (!firebaseUser || !isAdmin) return;
+    try {
+      await saveCustomShiftCodesToFirestore(next, firebaseUser.uid);
+    } catch (err) {
+      onShowToast(
+        err instanceof Error ? `사용자 지정 근무 삭제 실패: ${err.message}` : '삭제하지 못했습니다.'
+      );
+    }
+  };
+
+  const persistCustomShiftCodeIfNew = async (rawCode: string) => {
+    const cleaned = rawCode.replace(/\|/g, '').trim().slice(0, 16);
+    if (!cleaned) return;
+    const isBuiltin = SHIFT_PRESETS.some((p) => p.code !== '' && p.code === cleaned);
+    if (isBuiltin || customShiftCodes.includes(cleaned)) return;
+    const next = [...customShiftCodes, cleaned].slice(-50);
+    setCustomShiftCodes(next);
+    if (!firebaseUser || !isAdmin) return;
+    try {
+      const saved = await saveCustomShiftCodesToFirestore(next, firebaseUser.uid);
+      setCustomShiftCodes(saved);
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? `직접 입력 근무 저장 실패: ${err.message}`
+          : '직접 입력 근무를 저장하지 못했습니다.'
+      );
+    }
+  };
 
   const targetCreateYm = useMemo(
     () => `${newYear}-${String(newMonth).padStart(2, '0')}`,
@@ -387,6 +449,102 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       setAnnualLeaveError(err instanceof Error ? err.message : '휴가 저장 중 오류가 발생했습니다.');
     } finally {
       setSavingAnnualLeaves(false);
+    }
+  };
+
+  const syncVacationDaysInFirestore = async (
+    yearMonth: string,
+    addTargets: Array<{ staffId: number; name: string; day: number }>,
+    clearTargets: Array<{ staffId: number; day: number }>
+  ) => {
+    if (!firebaseUser || !isAdmin || (addTargets.length === 0 && clearTargets.length === 0)) {
+      return;
+    }
+    try {
+      const clearMap = new Map<number, Set<number>>();
+      for (const t of clearTargets) {
+        let set = clearMap.get(t.staffId);
+        if (!set) {
+          set = new Set<number>();
+          clearMap.set(t.staffId, set);
+        }
+        set.add(t.day);
+      }
+
+      const existingEntries = await getAnnualLeavesFromFirestore(yearMonth);
+      const entryById = new Map<number, { name: string; days: Set<number>; offDays: Set<number> }>();
+      for (const entry of existingEntries) {
+        entryById.set(entry.staffId, {
+          name: entry.name,
+          days: new Set(entry.days),
+          offDays: new Set(entry.offDays || []),
+        });
+      }
+
+      let removedCount = 0;
+      for (const [staffId, daySet] of clearMap.entries()) {
+        const cur = entryById.get(staffId);
+        if (!cur) continue;
+        for (const d of daySet) {
+          if (cur.days.delete(d)) removedCount++;
+          else if (cur.offDays.delete(d)) removedCount++;
+        }
+      }
+
+      let addedCount = 0;
+      for (const t of addTargets) {
+        let cur = entryById.get(t.staffId);
+        if (!cur) {
+          cur = { name: t.name, days: new Set<number>(), offDays: new Set<number>() };
+          entryById.set(t.staffId, cur);
+        } else {
+          cur.name = t.name;
+        }
+        // Adding annual leave overrides designated off on that same date
+        cur.offDays.delete(t.day);
+        if (!cur.days.has(t.day)) {
+          cur.days.add(t.day);
+          addedCount++;
+        }
+      }
+
+      if (addedCount === 0 && removedCount === 0) return;
+
+      const nextEntries: AnnualLeaveEntry[] = [];
+      for (const [staffId, cur] of entryById.entries()) {
+        if (cur.days.size === 0 && cur.offDays.size === 0) continue;
+        const sortedDays = Array.from(cur.days).sort((a, b) => a - b);
+        const sortedOffDays = Array.from(cur.offDays)
+          .filter((d) => !cur.days.has(d))
+          .sort((a, b) => a - b);
+        const entry: AnnualLeaveEntry = {
+          staffId,
+          name: cur.name,
+          days: sortedDays,
+        };
+        if (sortedOffDays.length > 0) entry.offDays = sortedOffDays;
+        nextEntries.push(entry);
+      }
+
+      const saved = await saveAnnualLeavesToFirestore(yearMonth, nextEntries, firebaseUser.uid);
+      if (yearMonth === targetCreateYm) {
+        const nextLeaveRec = annualLeaveEntriesToRecord(saved);
+        const nextOffRec = annualLeaveEntriesToOffRecord(saved);
+        setAnnualLeaveMap(nextLeaveRec);
+        setDesignatedOffMap(nextOffRec);
+        setAnnualLeaveDraft(nextLeaveRec);
+        setDesignatedOffDraft(nextOffRec);
+      }
+      const parts: string[] = [];
+      if (addedCount > 0) parts.push(`연차 추가 ${addedCount}일`);
+      if (removedCount > 0) parts.push(`초기화 ${removedCount}일`);
+      onShowToast(`Firebase ‘휴가 관리’에도 반영되었습니다 (${parts.join(' · ')}).`);
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? `휴가 관리 동기화 실패: ${err.message}`
+          : 'Firebase 휴가 관리 동기화 중 오류가 발생했습니다.'
+      );
     }
   };
 
@@ -774,10 +932,45 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
   const handleSaveSchedule = async (overrideStatus?: MonthStatus): Promise<boolean> => {
     setSaving(true);
+    const saveYearMonth = draft.yearMonth;
+    const prevById = new Map(currentSchedule.staff.map((s) => [s.id, s]));
+
+    const targetsToAdd: Array<{ staffId: number; name: string; day: number }> = [];
+    for (const row of draft.staff) {
+      const prevRow = prevById.get(row.id);
+      const baseName = getStaffBaseName(row.name);
+      for (let i = 0; i < row.shifts.length; i++) {
+        const nextParsed = parseShift(row.shifts[i]);
+        if (!isPersonalLeaveShift(nextParsed)) continue;
+        const prevParsed = prevRow ? parseShift(prevRow.shifts[i]) : null;
+        if (!prevParsed || !isPersonalLeaveShift(prevParsed)) {
+          targetsToAdd.push({ staffId: row.id, name: baseName, day: i + 1 });
+        }
+      }
+    }
+
+    const targetsToClear: Array<{ staffId: number; day: number }> = [];
+    for (const key of pendingVacationClearsRef.current) {
+      const [idStr, dayStr] = key.split(':');
+      const staffId = Number(idStr);
+      const day = Number(dayStr);
+      const row = draft.staff.find((s) => s.id === staffId);
+      if (!row || day < 1 || day > row.shifts.length) continue;
+      const parsed = parseShift(row.shifts[day - 1]);
+      // Only clear if the cell is still regular off at save time (respects undo / re-edits)
+      if (parsed.isOff && parsed.label !== '지정휴무') {
+        targetsToClear.push({ staffId, day });
+      }
+    }
+
     try {
       await onSaveSchedule(draft, overrideStatus);
+      pendingVacationClearsRef.current.clear();
       setDirty(false);
       setUndoStack([]);
+      if (targetsToAdd.length > 0 || targetsToClear.length > 0) {
+        await syncVacationDaysInFirestore(saveYearMonth, targetsToAdd, targetsToClear);
+      }
       return true;
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : '저장에 실패했습니다.');
@@ -1724,7 +1917,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                                 setInspectDraftCode('');
                                 setInspectCustomCode('');
                                 setInspectDraftHighlight(null);
-                              } else if (SHIFT_PRESETS.some((p) => p.code !== '' && p.code === parsed.label)) {
+                              } else if (
+                                SHIFT_PRESETS.some((p) => p.code !== '' && p.code === parsed.label) ||
+                                customShiftCodes.includes(parsed.label)
+                              ) {
                                 setInspectDraftCode(parsed.label);
                                 setInspectCustomCode('');
                                 setInspectDraftHighlight(parsed.highlight);
@@ -2033,10 +2229,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       {targetCalc.allHolidayDays.length > 0 ? `: ${targetCalc.allHolidayDays.join(', ')}일` : ''})
                     </span>
                   </div>
-                  <p className="text-indigo-900/80 leading-relaxed">
+                  {/* <p className="text-indigo-900/80 leading-relaxed">
                     1~5조 [호실·호실·야·휴무·휴무] 1일씩 순차 지연 · 야간전담 16·17 · 18~23번은 최대 {targetCalc.targetWorkdays}일(연차 차감) 기준(2~3근 1휴) ·
                     22·23 동시근무 시 &lsquo;9-12-14&rsquo;(타인 &lsquo;8-9&rsquo;→&lsquo;8&rsquo;), 단독 &lsquo;12-14&rsquo;(타 근무자 1명 &lsquo;12-14&rsquo; 추가)
-                  </p>
+                  </p> */}
                   {shortDays > 0 && (
                     <div className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px]">
                       18~23번 상한(연차 차감 후 총 {flexCapacity}일) 우선 적용 시 주간 최소 10명(필요 {flexNeeded}일) 대비 {shortDays}일은 주간 9명 이하로 편성될 수 있습니다.
@@ -2810,8 +3006,15 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       type="button"
                       onClick={() => {
                         if (isImmediateOff) {
-                          applyCellShift(inspectedStaff.id, inspectCell.day, '');
+                          const prevParsed = parseShift(inspectedStaff.shifts[inspectCell.day - 1]);
+                          const wasLeave = isPersonalLeaveShift(prevParsed);
+                          const targetStaffId = inspectedStaff.id;
+                          const targetDay = inspectCell.day;
+                          applyCellShift(targetStaffId, targetDay, '');
                           setInspectCell(null);
+                          if (wasLeave) {
+                            pendingVacationClearsRef.current.add(`${targetStaffId}:${targetDay}`);
+                          }
                           return;
                         }
                         if (isImmediateLeave) {
@@ -2837,6 +3040,47 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     >
                       {p.label}
                     </button>
+                  );
+                })}
+                {customShiftCodes.map((code) => {
+                  const isSelected = inspectDraftCode === code;
+                  return (
+                    <div
+                      key={`custom-${code}`}
+                      className={`inline-flex items-center rounded-lg border transition-colors overflow-hidden ${
+                        isSelected
+                          ? 'border-indigo-600 bg-indigo-600 text-white'
+                          : 'border-indigo-200 bg-indigo-50/40 text-indigo-950 hover:border-indigo-500 hover:bg-indigo-50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (inspectDraftCode !== code) {
+                            setInspectDraftHighlight(null);
+                          }
+                          setInspectDraftCode(code);
+                          setInspectCustomCode('');
+                        }}
+                        className="pl-2.5 pr-1.5 py-1.5 text-xs font-bold"
+                      >
+                        {code}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${code} 삭제`}
+                        title={`${code} 목록에서 삭제`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteCustomShiftCode(code);
+                        }}
+                        className={`pr-1.5 pl-0.5 py-1.5 text-xs opacity-70 hover:opacity-100 ${
+                          isSelected ? 'text-white' : 'text-indigo-700 hover:text-rose-600'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   );
                 })}
                 <input
@@ -2940,6 +3184,9 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   disabled={activeInspectCode === ''}
                   onClick={() => {
                     if (activeInspectCode === '') return;
+                    if (inspectDraftCode === '__CUSTOM__') {
+                      void persistCustomShiftCodeIfNew(activeInspectCode);
+                    }
                     applyCellShift(
                       inspectedStaff.id,
                       inspectCell.day,

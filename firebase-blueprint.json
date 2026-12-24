@@ -161,6 +161,34 @@
         }
       },
       "required": ["yearMonth", "leaves", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "CustomShiftCodes": {
+      "title": "CustomShiftCodes",
+      "description": "Admin-defined custom shift codes entered via direct input for reuse in cell editing.",
+      "type": "object",
+      "properties": {
+        "codes": {
+          "type": "array",
+          "description": "Bounded list (0 to 50) of unique non-empty shift code strings (1..16 chars)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the verified admin who last updated the custom shift codes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the settings document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the settings document was last updated."
+        }
+      },
+      "required": ["codes", "updatedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -179,6 +207,10 @@
     "/annualLeaves/{yearMonth}": {
       "schema": { "$ref": "#/entities/AnnualLeave" },
       "description": "Pre-registered monthly annual leave dates per staff member, readable and writable only by verified admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CustomShiftCodes" },
+      "description": "Admin settings document (customShiftCodes) readable and writable only by verified admins."
     }
   }
 }

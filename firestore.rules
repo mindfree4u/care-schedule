@@ -156,6 +156,23 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCustomShiftCodes(data) {
+      return data.keys().hasAll(['codes', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['codes', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.codes is list &&
+        data.codes.size() <= 50 &&
+        (data.codes.size() == 0 || (
+          data.codes[0] is string &&
+          data.codes[0].size() >= 1 &&
+          data.codes[0].size() <= 16
+        )) &&
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 1 &&
+        data.updatedByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     match /months/{yearMonth} {
       allow get: if isValidYearMonth(yearMonth) && (isAdmin() || (resource != null && existing().status == 'published'));
       allow list: if existing().status == 'published' ||
@@ -250,6 +267,30 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isValidYearMonth(yearMonth) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if settingId == 'customShiftCodes' && isAdmin();
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        settingId == 'customShiftCodes' &&
+        isValidCustomShiftCodes(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        settingId == 'customShiftCodes' &&
+        isValidCustomShiftCodes(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['codes', 'updatedByUid', 'updatedAt']) &&
+        isAdmin();
+
+      allow delete: if settingId == 'customShiftCodes' && isAdmin();
     }
   }
 }

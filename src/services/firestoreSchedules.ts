@@ -732,4 +732,60 @@ export async function saveAnnualLeavesToFirestore(
   }
 }
 
+const CUSTOM_SHIFT_CODES_DOC_ID = 'customShiftCodes';
 
+export function sanitizeCustomShiftCodes(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.replace(/\|/g, '').trim().slice(0, 16);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+    if (result.length >= 50) break;
+  }
+  return result;
+}
+
+export async function getCustomShiftCodesFromFirestore(): Promise<string[]> {
+  const path = `settings/${CUSTOM_SHIFT_CODES_DOC_ID}`;
+  try {
+    const snap = await getDoc(doc(db, 'settings', CUSTOM_SHIFT_CODES_DOC_ID));
+    if (!snap.exists()) return [];
+    const data = snap.data() as Record<string, unknown>;
+    return sanitizeCustomShiftCodes(data.codes);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function saveCustomShiftCodesToFirestore(
+  codes: string[],
+  uid: string
+): Promise<string[]> {
+  const cleanCodes = sanitizeCustomShiftCodes(codes);
+  const path = `settings/${CUSTOM_SHIFT_CODES_DOC_ID}`;
+  const docRef = doc(db, 'settings', CUSTOM_SHIFT_CODES_DOC_ID);
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      await updateDoc(docRef, {
+        codes: cleanCodes,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        codes: cleanCodes,
+        updatedByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return cleanCodes;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
