@@ -126,6 +126,41 @@
         }
       },
       "required": ["uid", "email", "label", "status", "createdAt"]
+    },
+    "AnnualLeave": {
+      "title": "AnnualLeave",
+      "description": "Pre-registered monthly annual leave entries keyed by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "yearMonth": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Year and month identifier in YYYY-MM format."
+        },
+        "leaves": {
+          "type": "array",
+          "description": "Bounded list (0 to 100) of staff vacation/off entries with staffId, name, days (annual leave 1..31), and optional offDays (designated off days 1..31)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the verified admin who last saved the annual leave table."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the annual leave record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the annual leave record was last updated."
+        }
+      },
+      "required": ["yearMonth", "leaves", "updatedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -140,6 +175,10 @@
     "/adminRequests/{userId}": {
       "schema": { "$ref": "#/entities/AdminRequest" },
       "description": "Pending co-admin access requests submitted by verified signed-in users and reviewed by primary admin."
+    },
+    "/annualLeaves/{yearMonth}": {
+      "schema": { "$ref": "#/entities/AnnualLeave" },
+      "description": "Pre-registered monthly annual leave dates per staff member, readable and writable only by verified admins."
     }
   }
 }

@@ -121,6 +121,41 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAnnualLeaveEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['staffId', 'name', 'days']) &&
+        entry.keys().hasOnly(['staffId', 'name', 'days', 'offDays']) &&
+        entry.staffId is int &&
+        entry.staffId >= 1 &&
+        entry.staffId <= 9999 &&
+        entry.name is string &&
+        entry.name.size() >= 1 &&
+        entry.name.size() <= 40 &&
+        entry.days is list &&
+        entry.days.size() <= 31 &&
+        (entry.days.size() == 0 || (entry.days[0] is int && entry.days[0] >= 1 && entry.days[0] <= 31)) &&
+        (!('offDays' in entry) || (
+          entry.offDays is list &&
+          entry.offDays.size() <= 31 &&
+          (entry.offDays.size() == 0 || (entry.offDays[0] is int && entry.offDays[0] >= 1 && entry.offDays[0] <= 31))
+        ));
+    }
+
+    function isValidAnnualLeave(data, yearMonth) {
+      return data.keys().hasAll(['yearMonth', 'leaves', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['yearMonth', 'leaves', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.yearMonth == yearMonth &&
+        isValidYearMonth(data.yearMonth) &&
+        data.leaves is list &&
+        data.leaves.size() <= 100 &&
+        (data.leaves.size() == 0 || isValidAnnualLeaveEntry(data.leaves[0])) &&
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 1 &&
+        data.updatedByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     match /months/{yearMonth} {
       allow get: if isValidYearMonth(yearMonth) && (isAdmin() || (resource != null && existing().status == 'published'));
       allow list: if existing().status == 'published' ||
@@ -190,6 +225,31 @@ service cloud.firestore {
       allow update: if false;
 
       allow delete: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+    }
+
+    match /annualLeaves/{yearMonth} {
+      allow get: if isValidYearMonth(yearMonth) && isAdmin();
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidYearMonth(yearMonth) &&
+        isValidAnnualLeave(incoming(), yearMonth) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        isValidYearMonth(yearMonth) &&
+        isValidAnnualLeave(incoming(), yearMonth) &&
+        incoming().yearMonth == existing().yearMonth &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['leaves', 'updatedByUid', 'updatedAt']) &&
+        isAdmin();
+
+      allow delete: if isValidYearMonth(yearMonth) && isAdmin();
     }
   }
 }

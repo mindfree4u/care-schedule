@@ -64,7 +64,10 @@ function getShiftExcelStyle(parsed: ParsedShift, group: StaffGroup): CellStyle {
 
   if (parsed.isOff) {
     return {
-      fill: { patternType: 'solid', fgColor: { rgb: groupTheme.cellBg } },
+      fill: {
+        patternType: 'solid',
+        fgColor: { rgb: parsed.label === '지정휴무' ? 'D9F2B4' : groupTheme.cellBg },
+      },
       font: { name: DEFAULT_FONT_NAME, sz: 10, color: { rgb: '94A3B8' } },
       alignment: baseAlignment,
       border: THIN_BORDER,

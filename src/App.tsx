@@ -25,6 +25,7 @@ import { DayDetailModal } from './components/DayDetailModal.tsx';
 import { MatrixView } from './components/MatrixView.tsx';
 import { PersonalView } from './components/PersonalView.tsx';
 import {
+  buildShiftRaw,
   formatYearMonthLabel,
   getDaysInYearMonth,
   getStaffBaseName,
@@ -42,6 +43,8 @@ import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import {
   type AdminRequestDoc,
   type AdminUserDoc,
+  annualLeaveEntriesToOffRecord,
+  annualLeaveEntriesToRecord,
   approveAdminRequest,
   BOOTSTRAP_ADMIN_EMAIL,
   cancelAdminRequest,
@@ -50,6 +53,7 @@ import {
   deleteAdminInFirestore,
   ensureSeedDecemberInFirestore,
   type FirestoreMonthDoc,
+  getAnnualLeavesFromFirestore,
   grantAdminByUid,
   recreateMonthInFirestore,
   rejectAdminRequest,
@@ -442,19 +446,57 @@ export default function App() {
       const exactPrev = monthsMap[exactPrevYm];
       const baseSchedule = exactPrev || source;
       const holidays = loadHolidaysForMonth(params.yearMonth);
+      const savedLeaves = await getAnnualLeavesFromFirestore(params.yearMonth);
+      const leaveRecord = annualLeaveEntriesToRecord(savedLeaves);
+      const offRecord = annualLeaveEntriesToOffRecord(savedLeaves);
       const generated = generateNextMonthSchedule({
         targetYearMonth: params.yearMonth,
         prevSchedule: baseSchedule,
         usedExactPreviousMonth: Boolean(exactPrev),
         holidays,
+        annualLeaves: leaveRecord,
+        designatedOffDays: offRecord,
       });
       staffRows = generated.staff;
       createdNotes = `자동 생성 · ${generated.summaryMessage}`;
     } else {
-      staffRows = source.staff.map((s) => ({
-        ...s,
-        shifts: new Array<string>(daysInMonth).fill(''),
-      }));
+      const savedLeaves = await getAnnualLeavesFromFirestore(params.yearMonth);
+      const leaveRecord = annualLeaveEntriesToRecord(savedLeaves);
+      const offRecord = annualLeaveEntriesToOffRecord(savedLeaves);
+      const leaveRaw = buildShiftRaw('연차', 'blue');
+      let appliedLeaveCount = 0;
+      let appliedOffCount = 0;
+      staffRows = source.staff.map((s) => {
+        const shifts = new Array<string>(daysInMonth).fill('');
+        const offDays = offRecord[s.id];
+        if (offDays && offDays.length > 0) {
+          for (const d of offDays) {
+            if (Number.isInteger(d) && d >= 1 && d <= daysInMonth) {
+              shifts[d - 1] = '지정휴무';
+              appliedOffCount++;
+            }
+          }
+        }
+        const days = leaveRecord[s.id];
+        if (days && days.length > 0) {
+          for (const d of days) {
+            if (Number.isInteger(d) && d >= 1 && d <= daysInMonth) {
+              shifts[d - 1] = leaveRaw;
+              appliedLeaveCount++;
+            }
+          }
+        }
+        return {
+          ...s,
+          shifts,
+        };
+      });
+      const parts: string[] = [];
+      if (appliedLeaveCount > 0) parts.push(`연차 ${appliedLeaveCount}일`);
+      if (appliedOffCount > 0) parts.push(`지정휴무 ${appliedOffCount}일`);
+      if (parts.length > 0) {
+        createdNotes = `빈 근무표 · ${parts.join('·')} 반영`;
+      }
     }
 
     const created: MonthlySchedule = {

@@ -1,5 +1,6 @@
 import type { DayWeekdayInfo, MonthlySchedule, StaffGroup, StaffScheduleRow } from '../types/schedule.ts';
 import {
+  buildShiftRaw,
   getDaysInYearMonth,
   getMonthWeekdays,
   getStartDayOfWeek,
@@ -474,8 +475,17 @@ export function generateNextMonthSchedule(params: {
   prevSchedule: MonthlySchedule;
   usedExactPreviousMonth: boolean;
   holidays: number[];
+  annualLeaves?: Record<number, number[]>;
+  designatedOffDays?: Record<number, number[]>;
 }): GeneratedScheduleResult {
-  const { targetYearMonth, prevSchedule, usedExactPreviousMonth, holidays } = params;
+  const {
+    targetYearMonth,
+    prevSchedule,
+    usedExactPreviousMonth,
+    holidays,
+    annualLeaves,
+    designatedOffDays,
+  } = params;
   const daysInMonth = getDaysInYearMonth(targetYearMonth);
   const prevDays = getDaysInYearMonth(prevSchedule.yearMonth);
   const targetInfo = computeMonthlyTargetInfo(targetYearMonth, holidays);
@@ -484,13 +494,78 @@ export function generateNextMonthSchedule(params: {
   const roster = [...prevSchedule.staff].sort((a, b) => a.id - b.id);
   const basePhase1 = inferGroup1Day1Phase(prevSchedule);
 
+  // Pre-index saved annual leaves ('연차|blue') and designated off days ('지정휴무')
+  const LEAVE_RAW = buildShiftRaw('연차', 'blue');
+  const DESIGNATED_OFF_RAW = '지정휴무';
+  const leaveDaysById = new Map<number, Set<number>>();
+  const offDaysById = new Map<number, Set<number>>();
+  let totalLeaveCount = 0;
+  let totalDesignatedOffCount = 0;
+
+  if (annualLeaves) {
+    for (const s of roster) {
+      const days = annualLeaves[s.id];
+      if (!Array.isArray(days) || days.length === 0) continue;
+      const set = new Set<number>();
+      for (const day of days) {
+        if (Number.isInteger(day) && day >= 1 && day <= daysInMonth) {
+          set.add(day - 1);
+        }
+      }
+      if (set.size > 0) {
+        leaveDaysById.set(s.id, set);
+        totalLeaveCount += set.size;
+      }
+    }
+  }
+  if (designatedOffDays) {
+    for (const s of roster) {
+      const days = designatedOffDays[s.id];
+      if (!Array.isArray(days) || days.length === 0) continue;
+      const leaveSet = leaveDaysById.get(s.id);
+      const set = new Set<number>();
+      for (const day of days) {
+        if (
+          Number.isInteger(day) &&
+          day >= 1 &&
+          day <= daysInMonth &&
+          !leaveSet?.has(day - 1)
+        ) {
+          set.add(day - 1);
+        }
+      }
+      if (set.size > 0) {
+        offDaysById.set(s.id, set);
+        totalDesignatedOffCount += set.size;
+      }
+    }
+  }
+
+  const isLeaveDay = (id: number, d: number): boolean => leaveDaysById.get(id)?.has(d) === true;
+  const isDesignatedOffDay = (id: number, d: number): boolean => offDaysById.get(id)?.has(d) === true;
+  const isLockedOffDay = (id: number, d: number): boolean =>
+    isLeaveDay(id, d) || isDesignatedOffDay(id, d);
+
   const shiftsById = new Map<number, string[]>();
   const preferredRoomById = new Map<number, string>();
   const usedRoomsById = new Map<number, Map<string, number>>();
   const workBoolById = new Map<number, boolean[]>();
 
   for (const s of roster) {
-    shiftsById.set(s.id, new Array<string>(daysInMonth).fill(''));
+    const initial = new Array<string>(daysInMonth).fill('');
+    const offSet = offDaysById.get(s.id);
+    if (offSet) {
+      for (const d of offSet) {
+        initial[d] = DESIGNATED_OFF_RAW;
+      }
+    }
+    const leaveSet = leaveDaysById.get(s.id);
+    if (leaveSet) {
+      for (const d of leaveSet) {
+        initial[d] = LEAVE_RAW;
+      }
+    }
+    shiftsById.set(s.id, initial);
     preferredRoomById.set(s.id, getPreferredRoomForStaff(s, prevDays));
     usedRoomsById.set(s.id, new Map<string, number>());
     workBoolById.set(s.id, new Array<boolean>(daysInMonth).fill(false));
@@ -510,6 +585,16 @@ export function generateNextMonthSchedule(params: {
     const shifts = shiftsById.get(s.id)!;
     const wb = workBoolById.get(s.id)!;
     for (let d = 0; d < daysInMonth; d++) {
+      if (isLeaveDay(s.id, d)) {
+        shifts[d] = LEAVE_RAW;
+        wb[d] = false;
+        continue;
+      }
+      if (isDesignatedOffDay(s.id, d)) {
+        shifts[d] = DESIGNATED_OFF_RAW;
+        wb[d] = false;
+        continue;
+      }
       const t = slotToType((gStartSlot + d) % 5);
       if (t === 'night') {
         shifts[d] = '야';
@@ -544,8 +629,33 @@ export function generateNextMonthSchedule(params: {
     const wb2 = workBoolById.get(n2.id)!;
 
     for (let d = 0; d < daysInMonth; d++) {
+      const lock1 = isLeaveDay(n1.id, d)
+        ? LEAVE_RAW
+        : isDesignatedOffDay(n1.id, d)
+          ? DESIGNATED_OFF_RAW
+          : null;
+      const lock2 = isLeaveDay(n2.id, d)
+        ? LEAVE_RAW
+        : isDesignatedOffDay(n2.id, d)
+          ? DESIGNATED_OFF_RAW
+          : null;
       const assignFirst = d % 2 === 0 ? firstWorksDay1 : !firstWorksDay1;
-      if (assignFirst) {
+      if (lock1 && lock2) {
+        s1[d] = lock1;
+        wb1[d] = false;
+        s2[d] = lock2;
+        wb2[d] = false;
+      } else if (lock1) {
+        s1[d] = lock1;
+        wb1[d] = false;
+        s2[d] = '야';
+        wb2[d] = true;
+      } else if (lock2) {
+        s1[d] = '야';
+        wb1[d] = true;
+        s2[d] = lock2;
+        wb2[d] = false;
+      } else if (assignFirst) {
         s1[d] = '야';
         wb1[d] = true;
         s2[d] = '';
@@ -562,8 +672,16 @@ export function generateNextMonthSchedule(params: {
     const s1 = shiftsById.get(n1.id)!;
     const wb1 = workBoolById.get(n1.id)!;
     for (let d = 0; d < daysInMonth; d++) {
-      s1[d] = '야';
-      wb1[d] = true;
+      if (isLeaveDay(n1.id, d)) {
+        s1[d] = LEAVE_RAW;
+        wb1[d] = false;
+      } else if (isDesignatedOffDay(n1.id, d)) {
+        s1[d] = DESIGNATED_OFF_RAW;
+        wb1[d] = false;
+      } else {
+        s1[d] = '야';
+        wb1[d] = true;
+      }
     }
   }
 
@@ -604,11 +722,32 @@ export function generateNextMonthSchedule(params: {
     workBoolById.set(s.id, pattern);
   }
 
-  // 4) Enforce monthly max workdays (= totalDays - sat - sun - weekdayHolidays)
-  //    on non-group / non-night staff (18..23 and >23), while balancing daily
-  //    daytime headcount as close as mathematically possible to [10, 12] and
-  //    preserving the 2~3일 근무 / 1일 휴무 rhythm (streak <= 3).
+  // Clear any work flags on pre-registered annual leave and designated off days BEFORE balancing
+  for (const s of roster) {
+    const wb = workBoolById.get(s.id)!;
+    const leaveSet = leaveDaysById.get(s.id);
+    if (leaveSet) {
+      for (const d of leaveSet) {
+        wb[d] = false;
+      }
+    }
+    const offSet = offDaysById.get(s.id);
+    if (offSet) {
+      for (const d of offSet) {
+        wb[d] = false;
+      }
+    }
+  }
+
+  // 4) Enforce monthly max workdays (= totalDays - sat - sun - weekdayHolidays - personalAnnualLeaves)
+  //    Designated off days ('지정휴무') count as normal off days and are NOT subtracted from maxWorkdays.
   const maxWorkdays = Math.min(daysInMonth, targetInfo.targetWorkdays);
+  const getWorkerTargetWorkdays = (id: number): number => {
+    const leaveCount = leaveDaysById.get(id)?.size || 0;
+    const offCount = offDaysById.get(id)?.size || 0;
+    const availableDays = Math.max(0, daysInMonth - leaveCount - offCount);
+    return Math.min(availableDays, Math.max(0, maxWorkdays - leaveCount));
+  };
   const cappedIds = [...flexIdsPresent, ...roster.filter((s) => s.id > 23).map((s) => s.id)];
   const trailingStreakById = new Map<number, number>();
   for (const s of roster) {
@@ -650,14 +789,18 @@ export function generateNextMonthSchedule(params: {
     return maxS;
   };
 
-  // Phase 4a: Trim any capped worker exceeding maxWorkdays down to maxWorkdays
-  // Round-robin one trim at a time so headcount drops evenly across workers
+  // Phase 4a: Trim any capped worker exceeding personal target (maxWorkdays - personalLeave)
   let trimMade = true;
   while (trimMade) {
     trimMade = false;
     const overWorkers = cappedIds
-      .filter((id) => countTrue(workBoolById.get(id)!) > maxWorkdays)
-      .sort((a, b) => countTrue(workBoolById.get(b)!) - countTrue(workBoolById.get(a)!) || a - b);
+      .filter((id) => countTrue(workBoolById.get(id)!) > getWorkerTargetWorkdays(id))
+      .sort(
+        (a, b) =>
+          countTrue(workBoolById.get(b)!) -
+          getWorkerTargetWorkdays(b) -
+          (countTrue(workBoolById.get(a)!) - getWorkerTargetWorkdays(a)) || a - b
+      );
 
     if (overWorkers.length === 0) break;
     trimMade = true;
@@ -709,13 +852,18 @@ export function generateNextMonthSchedule(params: {
     }
   }
 
-  // Phase 4b: Top up any capped worker below maxWorkdays up to maxWorkdays
+  // Phase 4b: Top up any capped worker below personal target (maxWorkdays - personalLeave)
   let addMade = true;
   while (addMade) {
     addMade = false;
     const underWorkers = cappedIds
-      .filter((id) => countTrue(workBoolById.get(id)!) < maxWorkdays)
-      .sort((a, b) => countTrue(workBoolById.get(a)!) - countTrue(workBoolById.get(b)!) || a - b);
+      .filter((id) => countTrue(workBoolById.get(id)!) < getWorkerTargetWorkdays(id))
+      .sort(
+        (a, b) =>
+          getWorkerTargetWorkdays(b) -
+          countTrue(workBoolById.get(b)!) -
+          (getWorkerTargetWorkdays(a) - countTrue(workBoolById.get(a)!)) || a - b
+      );
 
     if (underWorkers.length === 0) break;
     addMade = true;
@@ -725,7 +873,7 @@ export function generateNextMonthSchedule(params: {
     let bestDay = -1;
     let bestScore = -Infinity;
     for (let d = 0; d < daysInMonth; d++) {
-      if (wb[d]) continue;
+      if (wb[d] || isLockedOffDay(id, d)) continue;
       const curCount = getDayHeadcount(d);
       const streakAtD = getBoundaryStreakAt(id, wb, d);
 
@@ -780,7 +928,7 @@ export function generateNextMonthSchedule(params: {
     let bestSwapScore = -Infinity;
     for (const id of cappedIds) {
       const wb = workBoolById.get(id)!;
-      if (!wb[highDay] || wb[lowDay]) continue;
+      if (!wb[highDay] || wb[lowDay] || isLockedOffDay(id, lowDay) || isLockedOffDay(id, highDay)) continue;
       const beforeMax = getMaxLocalStreak(id, wb);
       wb[highDay] = false;
       wb[lowDay] = true;
@@ -814,25 +962,57 @@ export function generateNextMonthSchedule(params: {
     const row18 = roster.find((r) => r.id === 18);
     const row19 = roster.find((r) => r.id === 19);
     if (row18) {
-      shiftsById.get(18)![d] = workBoolById.get(18)![d] ? '주' : '';
+      shiftsById.get(18)![d] = isLeaveDay(18, d)
+        ? LEAVE_RAW
+        : isDesignatedOffDay(18, d)
+          ? DESIGNATED_OFF_RAW
+          : workBoolById.get(18)![d]
+            ? '주'
+            : '';
     }
     if (row19) {
-      shiftsById.get(19)![d] = workBoolById.get(19)![d] ? '주' : '';
+      shiftsById.get(19)![d] = isLeaveDay(19, d)
+        ? LEAVE_RAW
+        : isDesignatedOffDay(19, d)
+          ? DESIGNATED_OFF_RAW
+          : workBoolById.get(19)![d]
+            ? '주'
+            : '';
     }
 
     const has22 = roster.some((r) => r.id === 22);
     const has23 = roster.some((r) => r.id === 23);
-    const w22 = has22 ? workBoolById.get(22)![d] : false;
-    const w23 = has23 ? workBoolById.get(23)![d] : false;
+    const lv22 = has22 && isLeaveDay(22, d);
+    const lv23 = has23 && isLeaveDay(23, d);
+    const off22 = has22 && isDesignatedOffDay(22, d);
+    const off23 = has23 && isDesignatedOffDay(23, d);
+    const w22 = has22 && !lv22 && !off22 ? workBoolById.get(22)![d] : false;
+    const w23 = has23 && !lv23 && !off23 ? workBoolById.get(23)![d] : false;
 
     const isDual91214 = w22 && w23;
     const hasSingle1214 = (w22 && !w23) || (!w22 && w23);
 
     if (has22) {
-      shiftsById.get(22)![d] = w22 ? (isDual91214 ? '9-12-14' : '12-14') : '';
+      shiftsById.get(22)![d] = lv22
+        ? LEAVE_RAW
+        : off22
+          ? DESIGNATED_OFF_RAW
+          : w22
+            ? isDual91214
+              ? '9-12-14'
+              : '12-14'
+            : '';
     }
     if (has23) {
-      shiftsById.get(23)![d] = w23 ? (isDual91214 ? '9-12-14' : '12-14') : '';
+      shiftsById.get(23)![d] = lv23
+        ? LEAVE_RAW
+        : off23
+          ? DESIGNATED_OFF_RAW
+          : w23
+            ? isDual91214
+              ? '9-12-14'
+              : '12-14'
+            : '';
     }
 
     // Collect room workers for this day (1~15 on '__UNIT__', 20~21 working, any >23 working)
@@ -868,7 +1048,26 @@ export function generateNextMonthSchedule(params: {
 
     const assigned = pickBestRoomAssignment(dayRoomWorkers, isDual91214, hasSingle1214);
     for (const [id, room] of assigned.entries()) {
-      shiftsById.get(id)![d] = room;
+      if (!isLockedOffDay(id, d)) {
+        shiftsById.get(id)![d] = room;
+      }
+    }
+  }
+
+  // Final safeguard: ensure every pre-registered leave stays '연차|blue' and designated off stays '지정휴무'
+  for (const s of roster) {
+    const shifts = shiftsById.get(s.id)!;
+    const offSet = offDaysById.get(s.id);
+    if (offSet) {
+      for (const d of offSet) {
+        shifts[d] = DESIGNATED_OFF_RAW;
+      }
+    }
+    const leaveSet = leaveDaysById.get(s.id);
+    if (leaveSet) {
+      for (const d of leaveSet) {
+        shifts[d] = LEAVE_RAW;
+      }
     }
   }
 
@@ -882,6 +1081,11 @@ export function generateNextMonthSchedule(params: {
   const slotSummary = [1, 2, 3, 4, 5]
     .map((g) => `${g}조 ${slotTypeLabel(groupStartSlots[`${g}조`])}`)
     .join(' · ');
+  const vacationSummaryParts: string[] = [];
+  if (totalLeaveCount > 0) vacationSummaryParts.push(`연차 ${totalLeaveCount}일`);
+  if (totalDesignatedOffCount > 0) vacationSummaryParts.push(`지정휴무 ${totalDesignatedOffCount}일`);
+  const vacationSummary =
+    vacationSummaryParts.length > 0 ? ` · ${vacationSummaryParts.join('·')} 반영` : '';
 
   return {
     staff: finalStaff,
@@ -890,7 +1094,7 @@ export function generateNextMonthSchedule(params: {
     basePhase1,
     groupStartSlots,
     targetWorkdays: targetInfo.targetWorkdays,
-    summaryMessage: `${prevSchedule.yearMonth} 말일 연계 · 최대 ${maxWorkdays}일 (${slotSummary})`,
+    summaryMessage: `${prevSchedule.yearMonth} 말일 연계 · 최대 ${maxWorkdays}일${vacationSummary} (${slotSummary})`,
   };
 }
 

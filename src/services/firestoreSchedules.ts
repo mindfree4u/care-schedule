@@ -49,6 +49,21 @@ export interface AdminRequestDoc {
   createdAt: string;
 }
 
+export interface AnnualLeaveEntry {
+  staffId: number;
+  name: string;
+  days: number[]; // 1-based annual leave day numbers (1..31)
+  offDays?: number[]; // 1-based designated off day numbers (1..31)
+}
+
+export interface AnnualLeaveDoc {
+  yearMonth: string;
+  leaves: AnnualLeaveEntry[];
+  updatedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 function toIsoString(value: unknown): string {
   if (value instanceof Timestamp) {
     return value.toDate().toISOString();
@@ -583,4 +598,138 @@ export async function rejectAdminRequest(targetUid: string): Promise<void> {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
+
+export function sanitizeAnnualLeaveEntries(
+  entries: AnnualLeaveEntry[],
+  yearMonth: string
+): AnnualLeaveEntry[] {
+  const maxDay = getDaysInYearMonth(yearMonth);
+  const byId = new Map<number, AnnualLeaveEntry>();
+
+  for (const raw of entries) {
+    const safeId = Number(raw.staffId);
+    if (!Number.isInteger(safeId) || safeId < 1 || safeId > 9999) continue;
+    const safeName = (raw.name || `근무자${safeId}`).trim().slice(0, 40) || `근무자${safeId}`;
+    const safeDays = Array.from(
+      new Set(
+        (Array.isArray(raw.days) ? raw.days : [])
+          .map((d) => Number(d))
+          .filter((d) => Number.isInteger(d) && d >= 1 && d <= maxDay)
+      )
+    ).sort((a, b) => a - b);
+    const leaveSet = new Set(safeDays);
+    const safeOffDays = Array.from(
+      new Set(
+        (Array.isArray(raw.offDays) ? raw.offDays : [])
+          .map((d) => Number(d))
+          .filter((d) => Number.isInteger(d) && d >= 1 && d <= maxDay && !leaveSet.has(d))
+      )
+    ).sort((a, b) => a - b);
+
+    if (safeDays.length === 0 && safeOffDays.length === 0) continue;
+    const existing = byId.get(safeId);
+    if (existing) {
+      const mergedDays = Array.from(new Set([...existing.days, ...safeDays])).sort((a, b) => a - b);
+      const mergedDaySet = new Set(mergedDays);
+      const mergedOff = Array.from(
+        new Set([...(existing.offDays || []), ...safeOffDays])
+      )
+        .filter((d) => !mergedDaySet.has(d))
+        .sort((a, b) => a - b);
+      byId.set(safeId, {
+        staffId: safeId,
+        name: safeName,
+        days: mergedDays,
+        ...(mergedOff.length > 0 ? { offDays: mergedOff } : {}),
+      });
+    } else {
+      byId.set(safeId, {
+        staffId: safeId,
+        name: safeName,
+        days: safeDays,
+        ...(safeOffDays.length > 0 ? { offDays: safeOffDays } : {}),
+      });
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => a.staffId - b.staffId)
+    .slice(0, 100);
+}
+
+export function annualLeaveEntriesToRecord(
+  entries: AnnualLeaveEntry[]
+): Record<number, number[]> {
+  const map: Record<number, number[]> = {};
+  for (const entry of entries) {
+    if (entry.days.length > 0) {
+      map[entry.staffId] = [...entry.days].sort((a, b) => a - b);
+    }
+  }
+  return map;
+}
+
+export function annualLeaveEntriesToOffRecord(
+  entries: AnnualLeaveEntry[]
+): Record<number, number[]> {
+  const map: Record<number, number[]> = {};
+  for (const entry of entries) {
+    if (Array.isArray(entry.offDays) && entry.offDays.length > 0) {
+      map[entry.staffId] = [...entry.offDays].sort((a, b) => a - b);
+    }
+  }
+  return map;
+}
+
+export async function getAnnualLeavesFromFirestore(
+  yearMonth: string
+): Promise<AnnualLeaveEntry[]> {
+  if (!YEAR_MONTH_RE.test(yearMonth)) return [];
+  const path = `annualLeaves/${yearMonth}`;
+  try {
+    const snap = await getDoc(doc(db, 'annualLeaves', yearMonth));
+    if (!snap.exists()) return [];
+    const data = snap.data() as Record<string, unknown>;
+    const rawLeaves = Array.isArray(data.leaves) ? (data.leaves as AnnualLeaveEntry[]) : [];
+    return sanitizeAnnualLeaveEntries(rawLeaves, yearMonth);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function saveAnnualLeavesToFirestore(
+  yearMonth: string,
+  entries: AnnualLeaveEntry[],
+  uid: string
+): Promise<AnnualLeaveEntry[]> {
+  if (!YEAR_MONTH_RE.test(yearMonth)) {
+    throw new Error('올바르지 않은 연월 형식입니다.');
+  }
+  const cleanLeaves = sanitizeAnnualLeaveEntries(entries, yearMonth);
+  const path = `annualLeaves/${yearMonth}`;
+  const docRef = doc(db, 'annualLeaves', yearMonth);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      await updateDoc(docRef, {
+        leaves: cleanLeaves,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        yearMonth,
+        leaves: cleanLeaves,
+        updatedByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return cleanLeaves;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 

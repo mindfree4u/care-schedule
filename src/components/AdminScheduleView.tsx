@@ -32,10 +32,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  annualLeaveEntriesToOffRecord,
+  annualLeaveEntriesToRecord,
   BOOTSTRAP_ADMIN_EMAIL,
+  getAnnualLeavesFromFirestore,
+  saveAnnualLeavesToFirestore,
   VALID_UID_RE,
   type AdminRequestDoc,
   type AdminUserDoc,
+  type AnnualLeaveEntry,
 } from '../services/firestoreSchedules.ts';
 import {
   buildShiftRaw,
@@ -157,6 +162,19 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const isPaintingRef = useRef(false);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showAnnualLeaveModal, setShowAnnualLeaveModal] = useState(false);
+  const [annualLeaveMap, setAnnualLeaveMap] = useState<Record<number, number[]>>({});
+  const [annualLeaveDraft, setAnnualLeaveDraft] = useState<Record<number, number[]>>({});
+  const [designatedOffMap, setDesignatedOffMap] = useState<Record<number, number[]>>({});
+  const [designatedOffDraft, setDesignatedOffDraft] = useState<Record<number, number[]>>({});
+  const [vacationPickerCell, setVacationPickerCell] = useState<{
+    staffId: number;
+    day: number;
+    rect: { top: number; bottom: number; left: number; width: number };
+  } | null>(null);
+  const [loadingAnnualLeaves, setLoadingAnnualLeaves] = useState(false);
+  const [savingAnnualLeaves, setSavingAnnualLeaves] = useState(false);
+  const [annualLeaveError, setAnnualLeaveError] = useState<string | null>(null);
   const [showRosterModal, setShowRosterModal] = useState(false);
   // const [showPatternModal, setShowPatternModal] = useState(false);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
@@ -236,6 +254,160 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
     window.addEventListener('mouseup', handleMouseUp);
     return () => window.removeEventListener('mouseup', handleMouseUp);
   }, []);
+
+  useEffect(() => {
+    if (!vacationPickerCell) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setVacationPickerCell(null);
+    };
+    const handleResize = () => setVacationPickerCell(null);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [vacationPickerCell]);
+
+  const targetCreateYm = useMemo(
+    () => `${newYear}-${String(newMonth).padStart(2, '0')}`,
+    [newYear, newMonth]
+  );
+
+  useEffect(() => {
+    if (!showCreateModal || !firebaseUser || !isAdmin) return;
+    if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(targetCreateYm)) return;
+    let cancelled = false;
+    setLoadingAnnualLeaves(true);
+    setAnnualLeaveError(null);
+    getAnnualLeavesFromFirestore(targetCreateYm)
+      .then((entries) => {
+        if (cancelled) return;
+        setAnnualLeaveMap(annualLeaveEntriesToRecord(entries));
+        setDesignatedOffMap(annualLeaveEntriesToOffRecord(entries));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAnnualLeaveError(err instanceof Error ? err.message : '휴가 현황을 불러오지 못했습니다.');
+        setAnnualLeaveMap({});
+        setDesignatedOffMap({});
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAnnualLeaves(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showCreateModal, targetCreateYm, firebaseUser, isAdmin]);
+
+  const handleOpenAnnualLeaveModal = () => {
+    const leaveCopy: Record<number, number[]> = {};
+    for (const [k, v] of Object.entries(annualLeaveMap)) {
+      if (Array.isArray(v) && v.length > 0) {
+        leaveCopy[Number(k)] = [...v].sort((a, b) => a - b);
+      }
+    }
+    const offCopy: Record<number, number[]> = {};
+    for (const [k, v] of Object.entries(designatedOffMap)) {
+      if (Array.isArray(v) && v.length > 0) {
+        offCopy[Number(k)] = [...v].sort((a, b) => a - b);
+      }
+    }
+    setAnnualLeaveDraft(leaveCopy);
+    setDesignatedOffDraft(offCopy);
+    setVacationPickerCell(null);
+    setAnnualLeaveError(null);
+    setShowAnnualLeaveModal(true);
+  };
+
+  const handleApplyVacationCellChoice = (
+    staffId: number,
+    day: number,
+    choice: 'leave' | 'off' | 'clear'
+  ) => {
+    setAnnualLeaveDraft((prev) => {
+      const next = { ...prev };
+      const existing = next[staffId] ? [...next[staffId]] : [];
+      const filtered = existing.filter((d) => d !== day);
+      if (choice === 'leave') {
+        filtered.push(day);
+        filtered.sort((a, b) => a - b);
+      }
+      if (filtered.length > 0) next[staffId] = filtered;
+      else delete next[staffId];
+      return next;
+    });
+    setDesignatedOffDraft((prev) => {
+      const next = { ...prev };
+      const existing = next[staffId] ? [...next[staffId]] : [];
+      const filtered = existing.filter((d) => d !== day);
+      if (choice === 'off') {
+        filtered.push(day);
+        filtered.sort((a, b) => a - b);
+      }
+      if (filtered.length > 0) next[staffId] = filtered;
+      else delete next[staffId];
+      return next;
+    });
+    setVacationPickerCell(null);
+  };
+
+  const handleSaveAnnualLeaves = async () => {
+    if (!firebaseUser || !isAdmin) return;
+    setSavingAnnualLeaves(true);
+    setAnnualLeaveError(null);
+    try {
+      const entries: AnnualLeaveEntry[] = [];
+      for (const s of draft.staff) {
+        const days = [...(annualLeaveDraft[s.id] || [])].sort((a, b) => a - b);
+        const offDays = [...(designatedOffDraft[s.id] || [])]
+          .filter((d) => !days.includes(d))
+          .sort((a, b) => a - b);
+        if (days.length > 0 || offDays.length > 0) {
+          const entry: AnnualLeaveEntry = {
+            staffId: s.id,
+            name: getStaffBaseName(s.name),
+            days,
+          };
+          if (offDays.length > 0) entry.offDays = offDays;
+          entries.push(entry);
+        }
+      }
+      const saved = await saveAnnualLeavesToFirestore(targetCreateYm, entries, firebaseUser.uid);
+      setAnnualLeaveMap(annualLeaveEntriesToRecord(saved));
+      setDesignatedOffMap(annualLeaveEntriesToOffRecord(saved));
+      const totalLeaveDays = saved.reduce((sum, e) => sum + e.days.length, 0);
+      const totalOffDays = saved.reduce((sum, e) => sum + (e.offDays?.length || 0), 0);
+      onShowToast(
+        `${newYear}년 ${newMonth}월 휴가 현황(연차 ${totalLeaveDays}일 · 지정휴무 ${totalOffDays}일)이 Firebase에 저장되었습니다.`
+      );
+      setVacationPickerCell(null);
+      setShowAnnualLeaveModal(false);
+    } catch (err) {
+      setAnnualLeaveError(err instanceof Error ? err.message : '휴가 저장 중 오류가 발생했습니다.');
+    } finally {
+      setSavingAnnualLeaves(false);
+    }
+  };
+
+  const savedAnnualLeaveTotalDays = useMemo(
+    () => Object.values(annualLeaveMap).reduce((sum, arr) => sum + arr.length, 0),
+    [annualLeaveMap]
+  );
+  const savedDesignatedOffTotalDays = useMemo(
+    () => Object.values(designatedOffMap).reduce((sum, arr) => sum + arr.length, 0),
+    [designatedOffMap]
+  );
+  const savedVacationStaffCount = useMemo(() => {
+    const ids = new Set<number>();
+    for (const [k, v] of Object.entries(annualLeaveMap)) {
+      if (v.length > 0) ids.add(Number(k));
+    }
+    for (const [k, v] of Object.entries(designatedOffMap)) {
+      if (v.length > 0) ids.add(Number(k));
+    }
+    return ids.size;
+  }, [annualLeaveMap, designatedOffMap]);
 
   const daysInMonth = getDaysInYearMonth(draft.yearMonth);
   const weekdays = useMemo(() => getMonthWeekdays(draft.yearMonth), [draft.yearMonth]);
@@ -1451,7 +1623,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 </th>
                 <th
                   rowSpan={2}
-                  title={`월 목표 근무일수 ${targetInfo.targetWorkdays}일 대비 차이 (실제 근무 − 목표)`}
+                  title={`월 목표 근무일수 ${targetInfo.targetWorkdays}일(연차 차감) 대비 차이 (실제 근무 − 개인 목표)`}
                   className="border border-slate-300 px-1.5 lg:px-0.5 py-1 text-center font-bold text-emerald-800 bg-slate-200 min-w-[42px] lg:min-w-[32px] lg:text-[10px]"
                 >
                   목표차
@@ -1480,7 +1652,8 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               {filteredStaff.map((staff) => {
                 const groupTheme = getGroupTheme(staff.group);
                 const m = staffMetrics.get(staff.id) || { work: 0, off: 0, night: 0, leave: 0 };
-                const targetDiff = m.work - targetInfo.targetWorkdays;
+                const personalTarget = Math.max(0, targetInfo.targetWorkdays - m.leave);
+                const targetDiff = m.work - personalTarget;
                 const rowWarnDays = new Set(warnings.filter((w) => w.staffId === staff.id).map((w) => w.day));
                 const redCount = countRedHighlightShifts(staff.shifts, daysInMonth);
                 const displayName = formatStaffNameWithRedCount(staff, daysInMonth);
@@ -1525,7 +1698,11 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     {weekdays.map((w) => {
                       const parsed = parseShift(staff.shifts[w.day - 1]);
                       const style = getShiftVisualStyle(parsed, staff.group);
-                      const cellBg = parsed.isOff ? `${groupTheme.bgCell} text-slate-400` : style.cellClass;
+                      const cellBg = parsed.isOff
+                        ? parsed.label === '지정휴무'
+                          ? 'bg-[#d9f2b4]'
+                          : `${groupTheme.bgCell} text-slate-400`
+                        : style.cellClass;
                       const hasWarn = rowWarnDays.has(w.day);
                       const dayVal = validation.daily[w.day - 1];
                       const hasCrossWarn =
@@ -1590,7 +1767,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                       {m.night}
                     </td>
                     <td
-                      title={`실제 근무 ${m.work}일 / 목표 ${targetInfo.targetWorkdays}일${m.leave > 0 ? ` (연차 ${m.leave}일)` : ''}`}
+                      title={`실제 근무 ${m.work}일 / 개인 목표 ${personalTarget}일${m.leave > 0 ? ` (기준 ${targetInfo.targetWorkdays}일 − 연차 ${m.leave}일)` : ''}`}
                       className={`border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold lg:text-[10.5px] ${
                         targetDiff === 0
                           ? 'bg-emerald-50 text-emerald-700'
@@ -1692,7 +1869,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         >
           <form
             onSubmit={handleCreateMonthSubmit}
-            className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xl"
+            className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900">새 월별 근무표 편성</h3>
@@ -1733,6 +1910,47 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               </div>
             </div>
 
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">휴가 관리</span>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    loadingAnnualLeaves
+                      ? 'bg-slate-100 text-slate-500'
+                      : savedAnnualLeaveTotalDays > 0 || savedDesignatedOffTotalDays > 0
+                        ? 'bg-[#1a4388] text-white'
+                        : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {loadingAnnualLeaves
+                    ? '불러오는 중...'
+                    : savedAnnualLeaveTotalDays > 0 || savedDesignatedOffTotalDays > 0
+                      ? `${savedVacationStaffCount}명 · 연차 ${savedAnnualLeaveTotalDays}일 · 지정휴무 ${savedDesignatedOffTotalDays}일`
+                      : '등록된 휴가 없음'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={loadingAnnualLeaves}
+                onClick={handleOpenAnnualLeaveModal}
+                className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl border border-[#1a4388]/30 bg-[#1a4388]/5 hover:bg-[#1a4388]/10 text-[#1a4388] text-xs font-bold flex items-center justify-between gap-2 transition-colors disabled:opacity-60"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CalendarDays className="w-4 h-4 shrink-0" />
+                  <span>
+                    {newYear}년 {newMonth}월 휴가 관리
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold underline underline-offset-2 shrink-0">
+                  {savedAnnualLeaveTotalDays > 0 || savedDesignatedOffTotalDays > 0 ? '수정하기' : '입력하기'}
+                </span>
+              </button>
+              <p className="text-[10.5px] text-slate-500">
+                저장한 <span className="font-semibold text-[#1a4388]">연차</span>는 남색으로 표시되어 총 근무일에서 차감되고,{' '}
+                <span className="font-semibold text-emerald-800">지정휴무</span>는 연두색 배경(글자 없음)으로 표시되며 일반 휴무와 동일하게 계산됩니다.
+              </p>
+            </div>
+
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700">초기 편성 방식</label>
               <div className="grid grid-cols-1 gap-2">
@@ -1746,12 +1964,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     {
                       value: 'auto',
                       title: '자동 생성',
-                      desc: '직전 월의 5일 순환 패턴과 전담·호실 분기 규칙(9-12-14 / 12-14 / 8)을 연계해 새 월을 자동 생성합니다.',
+                      desc: '저장된 연차(파랑·근무일 차감)와 지정휴무(연두색 배경·일반 휴무 동일)를 먼저 반영한 뒤 직전 월 순환 패턴·호실 분기 규칙으로 자동 생성합니다.',
                     },
                     {
                       value: 'blank',
                       title: '빈 근무표로 시작 (모두 휴무)',
-                      desc: '근무자 명단만 유지하고 모든 날짜를 휴무로 비운 채 시작합니다.',
+                      desc: '등록된 연차는 남색 ‘연차’로, 지정휴무는 연두색 배경(빈 칸)으로 표시하고 나머지는 휴무로 비워 시작합니다.',
                     },
                   ] as const
                 ).map((opt) => (
@@ -1785,7 +2003,11 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               const targetHolidays = loadHolidaysForMonth(targetYm);
               const targetCalc = computeMonthlyTargetInfo(targetYm, targetHolidays);
               const flexNeeded = targetCalc.totalDays * 4;
-              const flexCapacity = 6 * targetCalc.targetWorkdays;
+              const flexLeaveDays = [18, 19, 20, 21, 22, 23].reduce(
+                (sum, id) => sum + (annualLeaveMap[id]?.length || 0),
+                0
+              );
+              const flexCapacity = Math.max(0, 6 * targetCalc.targetWorkdays - flexLeaveDays);
               const shortDays = Math.max(0, flexNeeded - flexCapacity);
               return (
                 <div className="space-y-2 p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 text-[11px] text-indigo-950">
@@ -1804,6 +2026,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 rounded-lg bg-white/80 border border-indigo-100 text-[10.5px]">
                     <span className="font-bold text-indigo-900">
                       최대 근무일수: <strong className="text-indigo-700">{targetCalc.targetWorkdays}일</strong>
+                      {savedAnnualLeaveTotalDays > 0 ? ` (개인 연차 차감)` : ''}
                     </span>
                     <span className="text-slate-600">
                       ({targetCalc.totalDays}일 − 토{targetCalc.saturdayCount}·일{targetCalc.sundayCount}·공휴일{targetCalc.weekdayHolidayCount}
@@ -1811,12 +2034,12 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     </span>
                   </div>
                   <p className="text-indigo-900/80 leading-relaxed">
-                    1~5조 [호실·호실·야·휴무·휴무] 1일씩 순차 지연 · 야간전담 16·17 · 18~23번은 최대 {targetCalc.targetWorkdays}일 기준(2~3근 1휴) ·
-                    22·23 동시근무 시 &lsquo;9-12-14&rsquo;(타인 &lsquo;8-9&rsquo;→&lsquo;8&rsquo;), 단독 &lsquo;12-14&rsquo;(타 근무자 1명 &lsquo;12-14&rsquo; 추가) · 연차 제외
+                    1~5조 [호실·호실·야·휴무·휴무] 1일씩 순차 지연 · 야간전담 16·17 · 18~23번은 최대 {targetCalc.targetWorkdays}일(연차 차감) 기준(2~3근 1휴) ·
+                    22·23 동시근무 시 &lsquo;9-12-14&rsquo;(타인 &lsquo;8-9&rsquo;→&lsquo;8&rsquo;), 단독 &lsquo;12-14&rsquo;(타 근무자 1명 &lsquo;12-14&rsquo; 추가)
                   </p>
                   {shortDays > 0 && (
                     <div className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px]">
-                      18~23번 상한 {targetCalc.targetWorkdays}일(총 {flexCapacity}일) 우선 적용 시 주간 최소 10명(필요 {flexNeeded}일) 대비 {shortDays}일은 주간 9명으로 편성됩니다.
+                      18~23번 상한(연차 차감 후 총 {flexCapacity}일) 우선 적용 시 주간 최소 10명(필요 {flexNeeded}일) 대비 {shortDays}일은 주간 9명 이하로 편성될 수 있습니다.
                     </div>
                   )}
                   {!hasExactPrev && (
@@ -1906,6 +2129,403 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           </form>
         </div>
       )}
+
+      {/* Vacation Manager Modal (휴가 관리) */}
+      {showAnnualLeaveModal && (() => {
+        const leaveWeekdays = getMonthWeekdays(targetCreateYm);
+        const leaveHolidays = loadHolidaysForMonth(targetCreateYm);
+        const leaveTargetCalc = computeMonthlyTargetInfo(targetCreateYm, leaveHolidays);
+        const sortedRoster = [...draft.staff].sort((a, b) => a.id - b.id);
+        const draftLeaveTotalDays = Object.values(annualLeaveDraft).reduce((s, arr) => s + arr.length, 0);
+        const draftLeaveStaffCount = Object.values(annualLeaveDraft).filter((arr) => arr.length > 0).length;
+        const draftOffTotalDays = Object.values(designatedOffDraft).reduce((s, arr) => s + arr.length, 0);
+        const draftOffStaffCount = Object.values(designatedOffDraft).filter((arr) => arr.length > 0).length;
+        const pickerCurrentState: 'leave' | 'off' | 'clear' = vacationPickerCell
+          ? (annualLeaveDraft[vacationPickerCell.staffId] || []).includes(vacationPickerCell.day)
+            ? 'leave'
+            : (designatedOffDraft[vacationPickerCell.staffId] || []).includes(vacationPickerCell.day)
+              ? 'off'
+              : 'clear'
+          : 'clear';
+        const dropdownWidth = 140;
+        const dropdownEstHeight = 128;
+        const dropdownStyle = vacationPickerCell
+          ? (() => {
+              const r = vacationPickerCell.rect;
+              const openUp = window.innerHeight - r.bottom < dropdownEstHeight + 12 && r.top > dropdownEstHeight + 12;
+              const top = openUp
+                ? Math.max(8, r.top - dropdownEstHeight - 2)
+                : Math.min(window.innerHeight - dropdownEstHeight - 8, r.bottom + 2);
+              const left = Math.max(
+                8,
+                Math.min(r.left + r.width / 2 - dropdownWidth / 2, window.innerWidth - dropdownWidth - 8)
+              );
+              return { top, left, width: dropdownWidth };
+            })()
+          : null;
+
+        return (
+          <div
+            className="fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-2 sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !savingAnnualLeaves && !vacationPickerCell) {
+                setShowAnnualLeaveModal(false);
+              }
+            }}
+          >
+            <div className="bg-white w-full max-w-[1440px] max-h-[92vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50">
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <CalendarDays className="w-4 h-4 text-[#1a4388] shrink-0" />
+                    <span>
+                      {newYear}년 {newMonth}월 휴가 관리
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    셀을 클릭하여 <strong className="text-[#1a4388]">연차 지정</strong>,{' '}
+                    <strong className="text-emerald-800">휴무일 지정</strong>, <strong>초기화</strong> 중 선택하세요. (월 기준 근무일수 {leaveTargetCalc.targetWorkdays}일 · 연차만 근무일에서 차감)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingAnnualLeaves}
+                  onClick={() => {
+                    setVacationPickerCell(null);
+                    setShowAnnualLeaveModal(false);
+                  }}
+                  className="p-2 rounded-full hover:bg-slate-200 text-slate-500 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {annualLeaveError && (
+                <div className="mx-4 mt-2.5 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {annualLeaveError}
+                </div>
+              )}
+
+              <div
+                className="flex-1 overflow-auto p-2 sm:p-3"
+                onScroll={() => {
+                  if (vacationPickerCell) setVacationPickerCell(null);
+                }}
+              >
+                <table className="w-full border-collapse text-[11px] select-none">
+                  <thead className="sticky top-0 z-20">
+                    <tr>
+                      <th
+                        rowSpan={2}
+                        className="sticky left-0 z-30 border border-slate-300 bg-slate-200 px-1.5 py-1 text-center font-bold text-slate-800 min-w-[32px]"
+                      >
+                        연번
+                      </th>
+                      <th
+                        rowSpan={2}
+                        className="sticky left-[32px] z-30 border border-slate-300 bg-slate-200 px-1.5 py-1 text-center font-bold text-slate-800 min-w-[68px]"
+                      >
+                        성명
+                      </th>
+                      {leaveWeekdays.map((w) => {
+                        const isHol = leaveHolidays.includes(w.day) && w.dow !== 0 && w.dow !== 6;
+                        const headerColor =
+                          w.dow === 0 || isHol
+                            ? 'text-red-600 bg-red-50'
+                            : w.dow === 6
+                              ? 'text-blue-600 bg-blue-50'
+                              : 'text-slate-800 bg-slate-100';
+                        return (
+                          <th
+                            key={`lh-d-${w.day}`}
+                            className={`border border-slate-300 px-0.5 py-1 text-center font-bold min-w-[36px] ${headerColor}`}
+                          >
+                            {w.day}
+                          </th>
+                        );
+                      })}
+                      <th
+                        rowSpan={2}
+                        className="border border-slate-300 bg-[#1a4388]/10 px-1.5 py-1 text-center font-bold text-[#1a4388] min-w-[38px]"
+                      >
+                        연차
+                      </th>
+                      <th
+                        rowSpan={2}
+                        title="일반 휴무와 동일하게 집계되며 총 근무일에서는 차감되지 않습니다."
+                        className="border border-slate-300 bg-[#d9f2b4]/70 px-1.5 py-1 text-center font-bold text-emerald-950 min-w-[46px]"
+                      >
+                        지정휴무
+                      </th>
+                      <th
+                        rowSpan={2}
+                        title="기준 근무일수에서 연차만 뺀 목표 근무일수"
+                        className="border border-slate-300 bg-emerald-50 px-1.5 py-1 text-center font-bold text-emerald-800 min-w-[42px]"
+                      >
+                        근무일
+                      </th>
+                    </tr>
+                    <tr>
+                      {leaveWeekdays.map((w) => {
+                        const isHol = leaveHolidays.includes(w.day) && w.dow !== 0 && w.dow !== 6;
+                        const subColor =
+                          w.dow === 0 || isHol
+                            ? 'text-red-600 bg-red-50'
+                            : w.dow === 6
+                              ? 'text-blue-600 bg-blue-50'
+                              : 'text-slate-600 bg-slate-100';
+                        return (
+                          <th
+                            key={`lh-w-${w.day}`}
+                            className={`border border-slate-300 px-0.5 py-0.5 text-center text-[10px] font-medium ${subColor}`}
+                          >
+                            {w.label}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedRoster.map((staff) => {
+                      const groupTheme = getGroupTheme(staff.group);
+                      const leaveDaysForStaff = annualLeaveDraft[staff.id] || [];
+                      const offDaysForStaff = designatedOffDraft[staff.id] || [];
+                      const leaveSet = new Set(leaveDaysForStaff);
+                      const offSet = new Set(offDaysForStaff);
+                      const leaveCount = leaveDaysForStaff.length;
+                      const offCount = offDaysForStaff.length;
+                      const personalWorkTarget = Math.max(0, leaveTargetCalc.targetWorkdays - leaveCount);
+
+                      return (
+                        <tr key={`lr-${staff.id}`}>
+                          <td
+                            className={`sticky left-0 z-10 border border-slate-300 ${groupTheme.bgHeader} px-1 py-1.5 text-center font-bold text-slate-800`}
+                          >
+                            {staff.id}
+                          </td>
+                          <td
+                            className={`sticky left-[32px] z-10 border border-slate-300 ${groupTheme.bgHeader} px-1.5 py-1.5 font-bold text-slate-900 whitespace-nowrap`}
+                          >
+                            {getStaffBaseName(staff.name)}
+                          </td>
+                          {leaveWeekdays.map((w) => {
+                            const isLeave = leaveSet.has(w.day);
+                            const isOff = !isLeave && offSet.has(w.day);
+                            const isHol = leaveHolidays.includes(w.day) && w.dow !== 0 && w.dow !== 6;
+                            const idleBg =
+                              w.dow === 0 || isHol
+                                ? 'bg-red-50/40 hover:bg-red-100/60'
+                                : w.dow === 6
+                                  ? 'bg-blue-50/40 hover:bg-blue-100/60'
+                                  : 'bg-white hover:bg-indigo-50';
+
+                            const isPickerOpen =
+                              vacationPickerCell?.staffId === staff.id &&
+                              vacationPickerCell?.day === w.day;
+
+                            return (
+                              <td
+                                key={`lc-${staff.id}-${w.day}`}
+                                className="border border-slate-300 p-0 text-center"
+                              >
+                                <button
+                                  type="button"
+                                  aria-haspopup="listbox"
+                                  aria-expanded={isPickerOpen}
+                                  onClick={(e) => {
+                                    const r = e.currentTarget.getBoundingClientRect();
+                                    setVacationPickerCell((prev) =>
+                                      prev && prev.staffId === staff.id && prev.day === w.day
+                                        ? null
+                                        : {
+                                            staffId: staff.id,
+                                            day: w.day,
+                                            rect: {
+                                              top: r.top,
+                                              bottom: r.bottom,
+                                              left: r.left,
+                                              width: r.width,
+                                            },
+                                          }
+                                    );
+                                  }}
+                                  title={`${getStaffBaseName(staff.name)} · ${w.day}일 (${w.label}) 클릭하여 지정`}
+                                  className={`w-full min-w-[36px] h-[30px] text-[9.5px] leading-none tracking-tight transition-colors flex items-center justify-center whitespace-nowrap ${
+                                    isLeave
+                                      ? 'bg-[#1a4388] text-white font-bold hover:bg-[#15366e]'
+                                      : isOff
+                                        ? 'bg-[#d9f2b4] text-emerald-950 font-bold hover:bg-[#cbe99e]'
+                                        : idleBg
+                                  } ${isPickerOpen ? 'ring-2 ring-inset ring-indigo-500 relative z-10' : ''}`}
+                                >
+                                  {isLeave ? '연차' : isOff ? '지정휴무' : ''}
+                                </button>
+                              </td>
+                            );
+                          })}
+                          <td
+                            className={`border border-slate-300 px-1 py-1.5 text-center font-bold tabular-nums ${
+                              leaveCount > 0 ? 'bg-[#1a4388]/10 text-[#1a4388]' : 'bg-slate-50 text-slate-400'
+                            }`}
+                          >
+                            {leaveCount}
+                          </td>
+                          <td
+                            className={`border border-slate-300 px-1 py-1.5 text-center font-bold tabular-nums ${
+                              offCount > 0 ? 'bg-[#d9f2b4]/60 text-emerald-950' : 'bg-slate-50 text-slate-400'
+                            }`}
+                          >
+                            {offCount}
+                          </td>
+                          <td className="border border-slate-300 bg-emerald-50/60 px-1 py-1.5 text-center font-bold text-emerald-800 tabular-nums">
+                            {personalWorkTarget}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>
+                    연차:{' '}
+                    <span className="font-bold text-[#1a4388] tabular-nums">
+                      {draftLeaveStaffCount}명 · {draftLeaveTotalDays}일
+                    </span>
+                  </span>
+                  <span>
+                    지정휴무:{' '}
+                    <span className="font-bold text-emerald-900 bg-[#d9f2b4] px-1.5 py-0.5 rounded tabular-nums">
+                      {draftOffStaffCount}명 · {draftOffTotalDays}일
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingAnnualLeaves || (draftLeaveTotalDays === 0 && draftOffTotalDays === 0)}
+                    onClick={() => {
+                      setAnnualLeaveDraft({});
+                      setDesignatedOffDraft({});
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 disabled:opacity-40"
+                  >
+                    전체 비우기
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAnnualLeaves}
+                    onClick={() => {
+                      setVacationPickerCell(null);
+                      setShowAnnualLeaveModal(false);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAnnualLeaves}
+                    onClick={handleSaveAnnualLeaves}
+                    className="min-h-[38px] px-5 rounded-xl bg-[#1a4388] hover:bg-[#15366e] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingAnnualLeaves ? '저장 중...' : '저장'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {vacationPickerCell && dropdownStyle && (
+              <>
+                <div
+                  className="fixed inset-0 z-[65]"
+                  onClick={() => setVacationPickerCell(null)}
+                />
+                <div
+                  role="listbox"
+                  aria-label="휴가 지정 선택"
+                  style={dropdownStyle}
+                  className="fixed z-[70] bg-white rounded-xl border border-slate-200 shadow-xl py-1 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={pickerCurrentState === 'leave'}
+                    onClick={() =>
+                      handleApplyVacationCellChoice(
+                        vacationPickerCell.staffId,
+                        vacationPickerCell.day,
+                        'leave'
+                      )
+                    }
+                    className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
+                      pickerCurrentState === 'leave'
+                        ? 'bg-[#1a4388]/10 text-[#1a4388]'
+                        : 'text-slate-800 hover:bg-[#1a4388]/5'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-3 h-3 rounded-sm bg-[#1a4388] shrink-0" />
+                      <span>연차 지정</span>
+                    </span>
+                    {pickerCurrentState === 'leave' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={pickerCurrentState === 'off'}
+                    onClick={() =>
+                      handleApplyVacationCellChoice(
+                        vacationPickerCell.staffId,
+                        vacationPickerCell.day,
+                        'off'
+                      )
+                    }
+                    className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
+                      pickerCurrentState === 'off'
+                        ? 'bg-[#d9f2b4]/70 text-emerald-950'
+                        : 'text-slate-800 hover:bg-[#d9f2b4]/40'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-3 h-3 rounded-sm bg-[#d9f2b4] border border-lime-500 shrink-0" />
+                      <span>휴무일 지정</span>
+                    </span>
+                    {pickerCurrentState === 'off' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={pickerCurrentState === 'clear'}
+                    onClick={() =>
+                      handleApplyVacationCellChoice(
+                        vacationPickerCell.staffId,
+                        vacationPickerCell.day,
+                        'clear'
+                      )
+                    }
+                    className={`w-full px-3 py-2 text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+                      pickerCurrentState === 'clear'
+                        ? 'bg-slate-100 text-slate-900'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-3 h-3 rounded-sm bg-white border border-slate-300 shrink-0" />
+                      <span>초기화</span>
+                    </span>
+                    {pickerCurrentState === 'clear' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Pattern Auto-Fill Modal
       {showPatternModal && (

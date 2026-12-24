@@ -92,6 +92,13 @@ export interface ShiftVisualStyle {
 
 export function getShiftVisualStyle(parsed: ParsedShift, group: StaffGroup): ShiftVisualStyle {
   if (parsed.isOff) {
+    if (parsed.label === '지정휴무') {
+      return {
+        cellClass: 'bg-[#d9f2b4] text-emerald-950',
+        badgeClass: 'bg-[#d9f2b4] text-emerald-950 border border-lime-400 font-semibold',
+        desc: '지정휴무 (휴무일 지정)',
+      };
+    }
     return {
       cellClass: 'bg-slate-50/70 text-slate-400',
       badgeClass: 'bg-slate-100 text-slate-400 border border-slate-200',

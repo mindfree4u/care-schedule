@@ -121,6 +121,16 @@ export function parseShift(raw?: string): ParsedShift {
     };
   }
 
+  if (label === '지정휴무') {
+    return {
+      raw: '지정휴무',
+      label: '지정휴무',
+      shortLabel: '',
+      highlight: null,
+      isOff: true,
+    };
+  }
+
   return {
     raw,
     label,

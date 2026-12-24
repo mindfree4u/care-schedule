@@ -340,9 +340,9 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
                     </div>
                     <div className="w-full flex-1 flex items-center justify-center my-0.5">
                       <span
-                        className={`w-full py-1 px-0.5 rounded-lg text-[11px] sm:text-xs text-center truncate leading-tight ${style.badgeClass}`}
+                        className={`w-full py-1 px-0.5 min-h-[22px] rounded-lg text-[11px] sm:text-xs text-center truncate leading-tight ${style.badgeClass}`}
                       >
-                        {parsed.isOff ? '휴무' : parsed.label}
+                        {parsed.isOff ? (parsed.label === '지정휴무' ? '\u00A0' : '휴무') : parsed.label}
                       </span>
                     </div>
                   </button>

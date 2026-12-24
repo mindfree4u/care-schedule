@@ -32,7 +32,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
   const sameShiftPeers = schedule.staff.filter((peer) => {
     if (peer.id === staff.id) return false;
-    return parseShift(peer.shifts[day - 1]).label === parsed.label;
+    const peerParsed = parseShift(peer.shifts[day - 1]);
+    return parsed.isOff ? peerParsed.isOff : peerParsed.label === parsed.label;
   });
 
   const peerTitleLabel = parsed.isOff

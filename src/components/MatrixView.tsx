@@ -161,7 +161,11 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                       const parsed = parseShift(staff.shifts[w.day - 1]);
                       const style = getShiftVisualStyle(parsed, staff.group);
                       const isToday = highlightDay === w.day;
-                      const cellBg = parsed.isOff ? `${groupTheme.bgCell} text-slate-400` : style.cellClass;
+                      const cellBg = parsed.isOff
+                        ? parsed.label === '지정휴무'
+                          ? 'bg-[#d9f2b4]'
+                          : `${groupTheme.bgCell} text-slate-400`
+                        : style.cellClass;
                       return (
                         <td
                           key={`${staff.id}-${w.day}`}
