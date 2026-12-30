@@ -208,7 +208,7 @@ export const DailyView: React.FC<DailyViewProps> = ({
           })}
         </div>
 
-        <div className="relative">
+        {/* <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -217,7 +217,7 @@ export const DailyView: React.FC<DailyViewProps> = ({
             placeholder="해당 날짜 근무자 이름, 번호 또는 조 검색..."
             className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-colors"
           />
-        </div>
+        </div> */}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

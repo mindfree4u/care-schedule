@@ -121,7 +121,7 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <div className="relative">
+            {/* <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -150,7 +150,7 @@ export const PersonalView: React.FC<PersonalViewProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               )}
-            </div>
+            </div> */}
 
             <select
               value={selectedStaff.id}
