@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "MonthlySchedule": {
+      "title": "MonthlySchedule",
+      "description": "Monthly work shift schedule document keyed by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "yearMonth": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Year and month identifier in YYYY-MM format."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display title of the monthly schedule."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "draft"],
+          "description": "Publication visibility status."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional schedule summary notes."
+        },
+        "staff": {
+          "type": "array",
+          "description": "Ordered list of staff schedule rows for the month (1 to 100 staff)."
+        },
+        "editorUids": {
+          "type": "array",
+          "description": "Bounded list of admin UIDs permitted to list draft schedules."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who created the schedule."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the monthly schedule was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the monthly schedule was last updated."
+        }
+      },
+      "required": ["yearMonth", "title", "status", "staff", "editorUids", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registered administrator record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display label for the administrator."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional Google email address of the administrator for identification."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who granted access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "label", "addedByUid", "createdAt"]
+    },
+    "AdminRequest": {
+      "title": "AdminRequest",
+      "description": "Pending co-admin access request keyed by requester Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user requesting co-admin access."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified email of the requesting user."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Requester name or role note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending"],
+          "description": "Pending request state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was submitted."
+        }
+      },
+      "required": ["uid", "email", "label", "status", "createdAt"]
+    },
+    "AnnualLeave": {
+      "title": "AnnualLeave",
+      "description": "Pre-registered monthly annual leave entries keyed by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "yearMonth": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Year and month identifier in YYYY-MM format."
+        },
+        "leaves": {
+          "type": "array",
+          "description": "Bounded list (0 to 100) of staff vacation/off entries with staffId, name, days (annual leave 1..31), and optional offDays (designated off days 1..31)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the verified admin who last saved the annual leave table."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the annual leave record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the annual leave record was last updated."
+        }
+      },
+      "required": ["yearMonth", "leaves", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "CustomShiftCodes": {
+      "title": "CustomShiftCodes",
+      "description": "Admin-defined custom shift codes entered via direct input for reuse in cell editing.",
+      "type": "object",
+      "properties": {
+        "codes": {
+          "type": "array",
+          "description": "Bounded list (0 to 50) of unique non-empty shift code strings (1..16 chars)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the verified admin who last updated the custom shift codes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the settings document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the settings document was last updated."
+        }
+      },
+      "required": ["codes", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "BaseTemplate": {
+      "title": "BaseTemplate",
+      "description": "Saved monthly base schedule template document keyed by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "yearMonth": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Year and month identifier in YYYY-MM format."
+        },
+        "staff": {
+          "type": "array",
+          "description": "Ordered list of staff template rows for the month (1 to 100 staff)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional template generation summary notes."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the verified admin who last saved the base template."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the base template was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the base template was last updated."
+        }
+      },
+      "required": ["yearMonth", "staff", "updatedByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/months/{yearMonth}": {
+      "schema": { "$ref": "#/entities/MonthlySchedule" },
+      "description": "Monthly work schedules readable when published and writable only by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized co-admin UID registry readable/manageable by admins."
+    },
+    "/adminRequests/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRequest" },
+      "description": "Pending co-admin access requests submitted by verified signed-in users and reviewed by primary admin."
+    },
+    "/annualLeaves/{yearMonth}": {
+      "schema": { "$ref": "#/entities/AnnualLeave" },
+      "description": "Pre-registered monthly annual leave dates per staff member, readable and writable only by verified admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CustomShiftCodes" },
+      "description": "Admin settings document (customShiftCodes) readable and writable only by verified admins."
+    },
+    "/baseTemplates/{yearMonth}": {
+      "schema": { "$ref": "#/entities/BaseTemplate" },
+      "description": "Saved monthly base schedule templates readable and writable only by verified admins."
+    }
+  }
+}

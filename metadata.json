@@ -1,0 +1,6 @@
+{
+  "name": "스마트 근무표 & 월별 편성기",
+  "description": "직원별·날짜별·전체 근무표 조회 및 관리자 월별 근무 편성을 지원하는 모바일 PWA",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

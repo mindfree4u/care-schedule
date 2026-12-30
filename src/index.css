@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', 'Noto Sans KR', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-slash {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #fee2e2,
+    #fee2e2 4px,
+    #fca5a5 4px,
+    #fca5a5 8px
+  );
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.matrix-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.matrix-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.matrix-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.sticky-col-shadow {
+  box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.12);
+}
+
+.sticky-row-shadow {
+  box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.1);
+}
