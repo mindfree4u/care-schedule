@@ -115,7 +115,7 @@ interface AdminScheduleViewProps {
     title?: string;
     staff?: StaffScheduleRow[];
     overwrite?: boolean;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  }) => Promise<{ ok: boolean; error?: string; savedTemplate?: BaseTemplateDoc }>;
   onGrantAdmin: (uid: string, label: string, email?: string) => Promise<void>;
   onUpdateAdminLabel: (uid: string, label: string) => Promise<void>;
   onDeleteAdmin: (uid: string) => Promise<void>;
@@ -648,6 +648,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         const next = [saved, ...prev.filter((t) => t.yearMonth !== templateTargetYm)];
         return next.sort((a, b) => b.yearMonth.localeCompare(a.yearMonth));
       });
+      setCreateMode('generate');
       setTemplateMarkedCells(new Set());
       setTemplateDirty(false);
       setShowBaseTemplateModal(false);
@@ -1330,7 +1331,20 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
         onShowToast(result.error || '새 월 생성 실패');
         return;
       }
-      setShowCreateModal(false);
+      if (result.savedTemplate) {
+        const saved = result.savedTemplate;
+        recordTemplateMonthInIndex(saved.yearMonth);
+        if (saved.yearMonth === targetCreateYm) {
+          setSavedBaseTemplate(saved);
+        }
+        setSavedTemplatesList((prev) => {
+          const next = [saved, ...prev.filter((t) => t.yearMonth !== saved.yearMonth)];
+          return next.sort((a, b) => b.yearMonth.localeCompare(a.yearMonth));
+        });
+        handleOpenBaseTemplateModal(saved);
+      } else {
+        setShowCreateModal(false);
+      }
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : '새 월을 생성하지 못했습니다.');
     } finally {
@@ -1431,16 +1445,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
   const handleExportXlsx = async () => {
     try {
       const isBaseTemplate = Boolean(draft.notes?.startsWith('기본 템플릿 생성'));
-      await exportScheduleToXlsx(
-        draft,
-        isBaseTemplate
+      await exportScheduleToXlsx(draft, {
+        holidays,
+        targetHours,
+        ...(isBaseTemplate
           ? {
-              titleSuffix: '기본 템플릿',
               filenamePrefix: '기본템플릿',
               sheetNameSuffix: '기본템플릿',
             }
-          : undefined
-      );
+          : {}),
+      });
       onShowToast(
         `${draft.yearMonth} ${isBaseTemplate ? '기본 템플릿 ' : ''}Excel(XLSX) 파일을 다운로드했습니다.`
       );
@@ -1457,16 +1471,17 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
       return;
     }
     try {
+      const tplExportHolidays = loadHolidaysForMonth(ym);
       await exportScheduleToXlsx(
         {
           yearMonth: ym,
-          title: `${formatYearMonthLabel(ym)} 기본 템플릿`,
+          title: `${formatYearMonthLabel(ym)} 근무표`,
           status: 'draft',
           updatedAt: new Date().toISOString(),
           staff: staffRows,
         },
         {
-          titleSuffix: '기본 템플릿',
+          holidays: tplExportHolidays,
           filenamePrefix: '기본템플릿',
           sheetNameSuffix: '기본템플릿',
         }
@@ -1687,7 +1702,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>엑셀로 다운로드</span>
             </button>
-            <button
+            {/* <button
               type="button"
               onClick={handleOpenSaveTemplateModal}
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
@@ -1702,7 +1717,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
             >
               <FolderOpen className="w-3.5 h-3.5" />
               <span>템플릿 불러오기</span>
-            </button>
+            </button> */}
             <button
               type="button"
               onClick={handleExportJson}
@@ -2253,36 +2268,56 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 );
               })}
 
-              <tr className="bg-slate-100 font-bold text-slate-700 sticky bottom-0 z-10">
+            </tbody>
+            <tfoot className="sticky bottom-0 z-10 font-bold text-slate-700">
+              <tr className="bg-slate-100">
                 <td
                   colSpan={2}
-                  title="상단: 야간 제외 근무 인원 / 하단: 야간 인원 (연차 제외)"
-                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-1.5 text-center lg:text-[10.5px] sticky-col-shadow"
+                  title="야간 제외 근무 인원 (연차 제외)"
+                  className="sticky left-0 z-20 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-1 text-center lg:text-[10.5px] sticky-col-shadow"
                 >
-                  근무 인원(야간)
+                  주간 인원
                 </td>
                 {dailyTotals.map((t, idx) => {
                   const dayCount = t.working - t.night;
                   return (
                     <td
-                      key={`tot-${idx}`}
-                      title={`${idx + 1}일 근무 인원 ${dayCount}명 / 야간 ${t.night}명 (총 ${t.working}명, 연차 제외)`}
-                      className="border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] bg-slate-100"
+                      key={`tot-day-${idx}`}
+                      title={`${idx + 1}일 주간 인원 ${dayCount}명 (연차 제외)`}
+                      className="border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] bg-slate-100 text-slate-900 font-bold"
                     >
-                      <div className="text-slate-900 font-bold">{dayCount}</div>
-                      <div className="text-[9.5px] text-indigo-700">({t.night})</div>
+                      {dayCount}
                     </td>
                   );
                 })}
                 <td
                   colSpan={5}
+                  rowSpan={2}
                   title="근무시간 = 주간 × 8 + 야간 × 9 + 연차 × 8 + 조기출근(빨간색) × 1"
-                  className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[10px] lg:text-[9px] text-slate-600"
+                  className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[10px] lg:text-[9px] text-slate-600 align-middle"
                 >
                   주8·야9·연8·조기+1
                 </td>
               </tr>
-            </tbody>
+              <tr className="bg-indigo-50/70">
+                <td
+                  colSpan={2}
+                  title="야간 근무 인원 (연차 제외)"
+                  className="sticky left-0 z-20 bg-indigo-100 border border-slate-300 px-2 lg:px-1 py-1 text-center lg:text-[10.5px] text-indigo-900 sticky-col-shadow"
+                >
+                  야간 인원
+                </td>
+                {dailyTotals.map((t, idx) => (
+                  <td
+                    key={`tot-night-${idx}`}
+                    title={`${idx + 1}일 야간 인원 ${t.night}명 (연차 제외)`}
+                    className="border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] bg-indigo-50/70 text-indigo-700 font-bold"
+                  >
+                    {t.night}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -2549,37 +2584,47 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
               );
             })()}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">생성 시 공개 상태</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateStatus('draft')}
-                  className={`min-h-[40px] rounded-xl border text-xs font-bold ${
-                    createStatus === 'draft'
-                      ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                      : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  작성 중 (관리자만 보기)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateStatus('published')}
-                  className={`min-h-[40px] rounded-xl border text-xs font-bold ${
-                    createStatus === 'published'
-                      ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                      : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  즉시 게시 (직원 공개)
-                </button>
-              </div>
-            </div>
+            {createMode !== 'blank' ? (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">생성 시 공개 상태</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreateStatus('draft')}
+                      className={`min-h-[40px] rounded-xl border text-xs font-bold ${
+                        createStatus === 'draft'
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      작성 중 (관리자만 보기)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreateStatus('published')}
+                      className={`min-h-[40px] rounded-xl border text-xs font-bold ${
+                        createStatus === 'published'
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      즉시 게시 (직원 공개)
+                    </button>
+                  </div>
+                </div>
 
-            {months.some((m) => m.yearMonth === `${newYear}-${String(newMonth).padStart(2, '0')}`) && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
-                이미 {newYear}년 {newMonth}월 근무표가 있습니다. 생성하기를 누르면 기존 데이터를 삭제하고 새로 생성합니다.
+                {months.some((m) => m.yearMonth === `${newYear}-${String(newMonth).padStart(2, '0')}`) && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                    이미 {newYear}년 {newMonth}월 근무표가 있습니다. 생성하기를 누르면 기존 데이터를 삭제하고 새로 생성합니다.
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-[11px] font-semibold text-indigo-900">
+                {savedBaseTemplate
+                  ? `이미 ${newYear}년 ${newMonth}월 기본 템플릿이 있습니다. 생성하면 기존 기본 템플릿만 덮어쓰고 별도 창으로 열리며, 현재 근무표는 그대로 유지됩니다.`
+                  : `기본 템플릿은 근무표와 별도로 저장되며, 생성 즉시 별도 창에서 확인·수정·엑셀 다운로드할 수 있습니다.`}
               </div>
             )}
 
@@ -3491,35 +3536,56 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                         </tr>
                       );
                     })}
-                    <tr className="sticky bottom-0 z-20 bg-slate-100 font-bold">
+                  </tbody>
+                  <tfoot className="sticky bottom-0 z-20 font-bold">
+                    <tr className="bg-slate-100">
                       <td
                         colSpan={2}
-                        className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-2 text-center text-[11px] lg:text-[10px] text-slate-800 sticky-col-shadow"
+                        title="야간 제외 근무 인원 (연차 제외)"
+                        className="sticky left-0 z-30 bg-slate-200 border border-slate-300 px-2 lg:px-1 py-1 text-center text-[11px] lg:text-[10px] text-slate-800 sticky-col-shadow"
                       >
-                        근무 인원(야간)
+                        주간 인원
                       </td>
                       {tplTotals.map((t, idx) => {
                         const dayCount = t.working - t.night;
                         return (
                           <td
-                            key={`tpl-tot-${idx}`}
-                            title={`${idx + 1}일 근무 인원 ${dayCount}명 / 야간 ${t.night}명 (총 ${t.working}명, 연차 제외)`}
-                            className="border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] bg-slate-100"
+                            key={`tpl-tot-day-${idx}`}
+                            title={`${idx + 1}일 주간 인원 ${dayCount}명 (연차 제외)`}
+                            className="border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] bg-slate-100 text-slate-900 font-bold"
                           >
-                            <div className="text-slate-900 font-bold">{dayCount}</div>
-                            <div className="text-[9.5px] text-indigo-700">({t.night})</div>
+                            {dayCount}
                           </td>
                         );
                       })}
                       <td
                         colSpan={5}
+                        rowSpan={2}
                         title="근무시간 = 주간 × 8 + 야간 × 9 + 연차 × 8 + 조기출근(빨간색) × 1"
-                        className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[10px] lg:text-[9px] text-slate-600"
+                        className="border border-slate-300 bg-slate-200 px-1 py-1.5 text-center text-[10px] lg:text-[9px] text-slate-600 align-middle"
                       >
                         주8·야9·연8·조기+1
                       </td>
                     </tr>
-                  </tbody>
+                    <tr className="bg-indigo-50/70">
+                      <td
+                        colSpan={2}
+                        title="야간 근무 인원 (연차 제외)"
+                        className="sticky left-0 z-30 bg-indigo-100 border border-slate-300 px-2 lg:px-1 py-1 text-center text-[11px] lg:text-[10px] text-indigo-900 sticky-col-shadow"
+                      >
+                        야간 인원
+                      </td>
+                      {tplTotals.map((t, idx) => (
+                        <td
+                          key={`tpl-tot-night-${idx}`}
+                          title={`${idx + 1}일 야간 인원 ${t.night}명 (연차 제외)`}
+                          className="border border-slate-300 px-0.5 py-1 text-center text-[10.5px] lg:text-[9.5px] bg-indigo-50/70 text-indigo-700 font-bold"
+                        >
+                          {t.night}
+                        </td>
+                      ))}
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
 

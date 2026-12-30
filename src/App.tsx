@@ -47,6 +47,7 @@ import {
   annualLeaveEntriesToOffRecord,
   annualLeaveEntriesToRecord,
   approveAdminRequest,
+  type BaseTemplateDoc,
   BOOTSTRAP_ADMIN_EMAIL,
   cancelAdminRequest,
   checkIsAdminUser,
@@ -416,7 +417,7 @@ export default function App() {
     title?: string;
     staff?: StaffScheduleRow[];
     overwrite?: boolean;
-  }): Promise<{ ok: boolean; error?: string }> => {
+  }): Promise<{ ok: boolean; error?: string; savedTemplate?: BaseTemplateDoc }> => {
     if (!firebaseUser || !isAdmin) {
       return { ok: false, error: '관리자 로그인이 필요합니다.' };
     }
@@ -494,7 +495,16 @@ export default function App() {
       });
       staffRows = generated.staff;
       createdNotes = `기본 템플릿 생성 · ${generated.summaryMessage}`;
-      await saveBaseTemplateToFirestore(params.yearMonth, staffRows, firebaseUser.uid, createdNotes);
+      const savedTemplate = await saveBaseTemplateToFirestore(
+        params.yearMonth,
+        staffRows,
+        firebaseUser.uid,
+        createdNotes
+      );
+      showToast(
+        `${formatYearMonthLabel(params.yearMonth)} 기본 템플릿이 생성되었습니다. 별도 창에서 확인·수정하세요.`
+      );
+      return { ok: true, savedTemplate };
     }
 
     const created: MonthlySchedule = {
