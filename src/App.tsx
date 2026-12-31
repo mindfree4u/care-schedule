@@ -485,12 +485,14 @@ export default function App() {
       const baseSchedule = exactPrev || source;
       const holidays = loadHolidaysForMonth(params.yearMonth);
       const savedLeaves = await getAnnualLeavesFromFirestore(params.yearMonth);
+      const leaveRecord = annualLeaveEntriesToRecord(savedLeaves);
       const offRecord = annualLeaveEntriesToOffRecord(savedLeaves);
       const generated = generateTemplateSchedule({
         targetYearMonth: params.yearMonth,
         prevSchedule: baseSchedule,
         usedExactPreviousMonth: Boolean(exactPrev),
         holidays,
+        annualLeaves: leaveRecord,
         designatedOffDays: offRecord,
       });
       staffRows = generated.staff;

@@ -302,14 +302,26 @@ function generate2To3On1OffPattern(
  */
 function assignDistinctFlexPatterns(
   daysInMonth: number,
-  items: Array<{ id: number; trailingStreak: number; lastWorked: boolean; preferredOffset: number }>
+  items: Array<{
+    id: number;
+    trailingStreak: number;
+    lastWorked: boolean;
+    preferredOffset: number;
+    mustWorkDays?: number[];
+  }>
 ): Map<number, boolean[]> {
   const cycle = [true, true, false, true, true, true, false];
   const result = new Map<number, boolean[]>();
   const usedOffsets = new Set<number>();
 
-  // Assign the most constrained workers (longest trailing streak) first
-  const ordered = [...items].sort((a, b) => b.trailingStreak - a.trailingStreak || a.id - b.id);
+  // Assign workers with required workdays (e.g., 22 & 23 Friday pair) first,
+  // then the most constrained workers (longest trailing streak).
+  const ordered = [...items].sort(
+    (a, b) =>
+      (b.mustWorkDays?.length ? 1 : 0) - (a.mustWorkDays?.length ? 1 : 0) ||
+      b.trailingStreak - a.trailingStreak ||
+      a.id - b.id
+  );
 
   for (const item of ordered) {
     let bestOffset = item.preferredOffset % 7;
@@ -318,6 +330,16 @@ function assignDistinctFlexPatterns(
     for (let offset = 0; offset < 7; offset++) {
       // Strongly prefer unused offsets so at most 2 of 6 flex workers rest on any day
       const duplicatePenalty = usedOffsets.has(offset) ? -1000 : 0;
+      let mustWorkOffPenalty = 0;
+      if (item.mustWorkDays && item.mustWorkDays.length > 0) {
+        let missed = 0;
+        for (const d of item.mustWorkDays) {
+          if (!cycle[(offset + d) % 7]) missed++;
+        }
+        if (missed > 0) {
+          mustWorkOffPenalty = -800 - missed * 50;
+        }
+      }
       const day1Works = cycle[offset];
       const day2Works = cycle[(offset + 1) % 7];
       const day3Works = cycle[(offset + 2) % 7];
@@ -332,7 +354,7 @@ function assignDistinctFlexPatterns(
         }
       }
 
-      let score = duplicatePenalty;
+      let score = duplicatePenalty + mustWorkOffPenalty;
       if (item.trailingStreak >= 3) {
         // Must rest on day 1 if already worked 3+ days
         score += day1Works ? -200 : 50;
@@ -477,6 +499,7 @@ export function generateNextMonthSchedule(params: {
   holidays: number[];
   annualLeaves?: Record<number, number[]>;
   designatedOffDays?: Record<number, number[]>;
+  fridayPairExcludeAnnualLeaves?: Record<number, number[]>;
 }): GeneratedScheduleResult {
   const {
     targetYearMonth,
@@ -485,6 +508,7 @@ export function generateNextMonthSchedule(params: {
     holidays,
     annualLeaves,
     designatedOffDays,
+    fridayPairExcludeAnnualLeaves,
   } = params;
   const daysInMonth = getDaysInYearMonth(targetYearMonth);
   const prevDays = getDaysInYearMonth(prevSchedule.yearMonth);
@@ -696,17 +720,64 @@ export function generateNextMonthSchedule(params: {
     { id: 23, phaseOffset: 5 },
   ];
 
-  const flexItems: Array<{ id: number; trailingStreak: number; lastWorked: boolean; preferredOffset: number }> = [];
+  // Friday pair rule for IDs 22 & 23:
+  // On every Friday where NEITHER 22 nor 23 has annual leave or designated off in 휴가 관리,
+  // schedule BOTH 22 and 23 to work together (enabling '9-12-14' pair duty).
+  // Any Friday where either has annual leave (including fridayPairExcludeAnnualLeaves during
+  // base-template generation) or designated off is excluded so 휴가 관리 takes priority.
+  const lockedWorkDaysById = new Map<number, Set<number>>();
+  const forcedFridayDays: number[] = [];
+  const hasStaff22 = roster.some((s) => s.id === 22);
+  const hasStaff23 = roster.some((s) => s.id === 23);
+
+  const isExcludedForFridayPair = (id: number, d: number): boolean => {
+    if (isLockedOffDay(id, d)) return true;
+    const extraLeaves = fridayPairExcludeAnnualLeaves?.[id];
+    if (Array.isArray(extraLeaves) && extraLeaves.includes(d + 1)) return true;
+    return false;
+  };
+
+  if (hasStaff22 && hasStaff23) {
+    const startDow = getStartDayOfWeek(targetYearMonth);
+    const friSet22 = new Set<number>();
+    const friSet23 = new Set<number>();
+    for (let d = 0; d < daysInMonth; d++) {
+      const dow = (startDow + d) % 7;
+      if (dow !== 5) continue; // 5 = Friday
+      if (!isExcludedForFridayPair(22, d) && !isExcludedForFridayPair(23, d)) {
+        forcedFridayDays.push(d);
+        friSet22.add(d);
+        friSet23.add(d);
+      }
+    }
+    if (forcedFridayDays.length > 0) {
+      lockedWorkDaysById.set(22, friSet22);
+      lockedWorkDaysById.set(23, friSet23);
+    }
+  }
+
+  const isLockedWorkDay = (id: number, d: number): boolean =>
+    lockedWorkDaysById.get(id)?.has(d) === true;
+
+  const flexItems: Array<{
+    id: number;
+    trailingStreak: number;
+    lastWorked: boolean;
+    preferredOffset: number;
+    mustWorkDays?: number[];
+  }> = [];
   const flexIdsPresent: number[] = [];
   for (const cfg of flexConfigs) {
     const s = roster.find((r) => r.id === cfg.id);
     if (!s) continue;
     flexIdsPresent.push(s.id);
+    const lockedSet = lockedWorkDaysById.get(s.id);
     flexItems.push({
       id: s.id,
       trailingStreak: getTrailingWorkStreak(s.shifts, prevDays),
       lastWorked: isShiftTypeWork(s.shifts[prevDays - 1]),
       preferredOffset: cfg.phaseOffset,
+      mustWorkDays: lockedSet ? Array.from(lockedSet) : undefined,
     });
   }
   const distinctPatterns = assignDistinctFlexPatterns(daysInMonth, flexItems);
@@ -720,6 +791,17 @@ export function generateNextMonthSchedule(params: {
     const streak = getTrailingWorkStreak(s.shifts, prevDays);
     const pattern = generate2To3On1OffPattern(daysInMonth, streak, s.id % 7);
     workBoolById.set(s.id, pattern);
+  }
+
+  // Enforce forced Friday pair workdays for IDs 22 & 23
+  for (const [id, daySet] of lockedWorkDaysById.entries()) {
+    const wb = workBoolById.get(id);
+    if (!wb) continue;
+    for (const d of daySet) {
+      if (!isLockedOffDay(id, d)) {
+        wb[d] = true;
+      }
+    }
   }
 
   // Clear any work flags on pre-registered annual leave and designated off days BEFORE balancing
@@ -810,7 +892,7 @@ export function generateNextMonthSchedule(params: {
     let bestDay = -1;
     let bestScore = -Infinity;
     for (let d = 0; d < daysInMonth; d++) {
-      if (!wb[d]) continue;
+      if (!wb[d] || isLockedWorkDay(id, d)) continue;
       const curCount = getDayHeadcount(d);
       const prevOff = d > 0 && !wb[d - 1];
       const nextOff = d < daysInMonth - 1 && !wb[d + 1];
@@ -928,7 +1010,13 @@ export function generateNextMonthSchedule(params: {
     let bestSwapScore = -Infinity;
     for (const id of cappedIds) {
       const wb = workBoolById.get(id)!;
-      if (!wb[highDay] || wb[lowDay] || isLockedOffDay(id, lowDay) || isLockedOffDay(id, highDay)) continue;
+      if (
+        !wb[highDay] ||
+        wb[lowDay] ||
+        isLockedOffDay(id, lowDay) ||
+        isLockedOffDay(id, highDay) ||
+        isLockedWorkDay(id, highDay)
+      ) continue;
       const beforeMax = getMaxLocalStreak(id, wb);
       wb[highDay] = false;
       wb[lowDay] = true;
@@ -1087,6 +1175,9 @@ export function generateNextMonthSchedule(params: {
   const vacationSummary =
     vacationSummaryParts.length > 0 ? ` · ${vacationSummaryParts.join('·')} 반영` : '';
 
+  const fridayPairPart =
+    forcedFridayDays.length > 0 ? ` · 금 22·23 동반 ${forcedFridayDays.length}일` : '';
+
   return {
     staff: finalStaff,
     sourceYearMonth: prevSchedule.yearMonth,
@@ -1094,7 +1185,7 @@ export function generateNextMonthSchedule(params: {
     basePhase1,
     groupStartSlots,
     targetWorkdays: targetInfo.targetWorkdays,
-    summaryMessage: `${prevSchedule.yearMonth} 말일 연계 · 최대 ${maxWorkdays}일${vacationSummary} (${slotSummary})`,
+    summaryMessage: `${prevSchedule.yearMonth} 말일 연계 · 최대 ${maxWorkdays}일${vacationSummary}${fridayPairPart} (${slotSummary})`,
   };
 }
 
@@ -1697,6 +1788,7 @@ export function generateTemplateSchedule(params: {
   prevSchedule: MonthlySchedule;
   usedExactPreviousMonth: boolean;
   holidays: number[];
+  annualLeaves?: Record<number, number[]>;
   designatedOffDays?: Record<number, number[]>;
 }): TemplateScheduleResult {
   const {
@@ -1704,6 +1796,7 @@ export function generateTemplateSchedule(params: {
     prevSchedule,
     usedExactPreviousMonth,
     holidays,
+    annualLeaves,
     designatedOffDays,
   } = params;
 
@@ -1712,7 +1805,9 @@ export function generateTemplateSchedule(params: {
   const targetInfo = computeMonthlyTargetInfo(targetYearMonth, holidays);
   const targetHours = targetInfo.targetWorkdays * 8;
 
-  // Generate base pattern ignoring annual leaves while keeping designated off days
+  // Generate base pattern ignoring annual leaves while keeping designated off days.
+  // Pass annualLeaves via fridayPairExcludeAnnualLeaves so Fridays where 22 or 23 has
+  // registered annual leave are NOT forced into dual-work mode.
   const generated = generateNextMonthSchedule({
     targetYearMonth,
     prevSchedule,
@@ -1720,6 +1815,7 @@ export function generateTemplateSchedule(params: {
     holidays,
     annualLeaves: {},
     designatedOffDays,
+    fridayPairExcludeAnnualLeaves: annualLeaves,
   });
 
   const isRoomCode = (label: string): boolean => /^\d+(?:-\d+)*$/.test(label.trim());
@@ -2051,12 +2147,18 @@ export function generateScheduleFromTemplate(params: {
 
   for (const s of roster) {
     const offSet = offDaysById.get(s.id);
-    if (offSet) {
-      for (const d of offSet) s.shifts[d] = DESIGNATED_OFF_RAW;
-    }
     const leaveSet = leaveDaysById.get(s.id);
-    if (leaveSet) {
-      for (const d of leaveSet) s.shifts[d] = LEAVE_RAW;
+    for (let d = 0; d < daysInMonth; d++) {
+      if (leaveSet?.has(d)) {
+        s.shifts[d] = LEAVE_RAW;
+      } else if (offSet?.has(d)) {
+        s.shifts[d] = DESIGNATED_OFF_RAW;
+      } else {
+        const parsed = parseShift(s.shifts[d]);
+        if (s.shifts[d] === DESIGNATED_OFF_RAW || isPersonalLeaveShift(parsed)) {
+          s.shifts[d] = '';
+        }
+      }
     }
   }
 
@@ -2081,6 +2183,90 @@ export function generateScheduleFromTemplate(params: {
     const parsed = parseShift(raw);
     return !parsed.isOff && !isPersonalLeaveShift(parsed) && parsed.label === '주';
   };
+
+  // Enforce Friday pair rule for IDs 22 & 23:
+  // If neither 22 nor 23 has annual leave or designated off on a Friday,
+  // ensure both work together (swapping out a non-Friday plain '주' day to preserve monthly totals).
+  const forcedFridaySet = new Set<number>();
+  const s22Pair = staffById.get(22);
+  const s23Pair = staffById.get(23);
+  if (s22Pair && s23Pair) {
+    const startDow = getStartDayOfWeek(targetYearMonth);
+    for (let d = 0; d < daysInMonth; d++) {
+      if ((startDow + d) % 7 !== 5) continue; // 5 = Friday
+      const excluded22 = leaveDaysById.get(22)?.has(d) || offDaysById.get(22)?.has(d);
+      const excluded23 = leaveDaysById.get(23)?.has(d) || offDaysById.get(23)?.has(d);
+      if (!excluded22 && !excluded23) {
+        forcedFridaySet.add(d);
+      }
+    }
+
+    for (const s of [s22Pair, s23Pair]) {
+      for (const fri of forcedFridaySet) {
+        if (isDayShiftCell(s.shifts[fri])) continue;
+        if (s.shifts[fri].trim() !== '') continue; // Never overwrite leave, off, night, or special shifts
+
+        s.shifts[fri] = '주';
+
+        // Balance monthly workday count by turning one non-Friday plain '주' into off ''
+        let bestSwapDay = -1;
+        let bestScore = -Infinity;
+        for (let d = 0; d < daysInMonth; d++) {
+          if (forcedFridaySet.has(d)) continue;
+          if (leaveDaysById.get(s.id)?.has(d) || offDaysById.get(s.id)?.has(d)) continue;
+          const p = parseShift(s.shifts[d]);
+          if (p.isOff || isPersonalLeaveShift(p) || p.label !== '주' || p.highlight === 'red') {
+            continue;
+          }
+
+          let dayCount = 0;
+          for (const r of roster) {
+            const rp = parseShift(r.shifts[d]);
+            if (!rp.isOff && !isPersonalLeaveShift(rp) && rp.label !== '야') dayCount++;
+          }
+
+          let streak = 1;
+          for (let k = d - 1; k >= 0; k--) {
+            const kp = parseShift(s.shifts[k]);
+            if (!kp.isOff && !isPersonalLeaveShift(kp)) streak++;
+            else break;
+          }
+          for (let k = d + 1; k < daysInMonth; k++) {
+            const kp = parseShift(s.shifts[k]);
+            if (!kp.isOff && !isPersonalLeaveShift(kp)) streak++;
+            else break;
+          }
+
+          const prevWork =
+            d > 0 &&
+            !parseShift(s.shifts[d - 1]).isOff &&
+            !isPersonalLeaveShift(parseShift(s.shifts[d - 1]));
+          const nextWork =
+            d < daysInMonth - 1 &&
+            !parseShift(s.shifts[d + 1]).isOff &&
+            !isPersonalLeaveShift(parseShift(s.shifts[d + 1]));
+          const adjOffs = (prevWork ? 0 : 1) + (nextWork ? 0 : 1);
+
+          let score = dayCount * 50;
+          if (streak >= 4) score += 400;
+          else if (streak === 3) score += 120;
+          if ((forcedFridaySet.has(d - 1) || forcedFridaySet.has(d + 1)) && streak >= 4) {
+            score += 200;
+          }
+          score -= adjOffs * 30;
+          score -= Math.abs(d - fri) * 0.1;
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestSwapDay = d;
+          }
+        }
+        if (bestSwapDay !== -1) {
+          s.shifts[bestSwapDay] = '';
+        }
+      }
+    }
+  }
 
   let dualDays = 0;
   let singleDays = 0;
@@ -2244,7 +2430,9 @@ export function generateScheduleFromTemplate(params: {
   const dupPart = dupSummary ? ` · 중복(${dupSummary})` : '';
   const earlyPart =
     earlyResult.totalAdded > 0 ? ` · 미달 보완 조기출근 ${earlyResult.totalAdded}건` : '';
-  const summaryMessage = `기본 템플릿 기반 호실 배정 · 메인 호실 일치율 ${matchRate}% (동시9-12-14 ${dualDays}일 · 단독12-14 ${singleDays}일${dupPart}${leavePart}${offPart}${earlyPart})`;
+  const fridayPairPart =
+    forcedFridaySet.size > 0 ? ` · 금 22·23 동반 ${forcedFridaySet.size}일` : '';
+  const summaryMessage = `기본 템플릿 기반 호실 배정 · 메인 호실 일치율 ${matchRate}% (동시9-12-14 ${dualDays}일 · 단독12-14 ${singleDays}일${fridayPairPart}${dupPart}${leavePart}${offPart}${earlyPart})`;
 
   return {
     staff: earlyResult.staff,

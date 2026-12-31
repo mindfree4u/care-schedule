@@ -1341,6 +1341,7 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
           const next = [saved, ...prev.filter((t) => t.yearMonth !== saved.yearMonth)];
           return next.sort((a, b) => b.yearMonth.localeCompare(a.yearMonth));
         });
+        setCreateMode('generate');
         handleOpenBaseTemplateModal(saved);
       } else {
         setShowCreateModal(false);
@@ -3475,17 +3476,16 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                                       setInspectDraftCode('');
                                       setInspectCustomCode('');
                                       setInspectDraftHighlight(null);
-                                    } else if (
-                                      SHIFT_PRESETS.some((p) => p.code !== '' && p.code === parsed.label) ||
-                                      customShiftCodes.includes(parsed.label)
-                                    ) {
+                                    } else if (parsed.label === '주' || parsed.label === '야') {
                                       setInspectDraftCode(parsed.label);
                                       setInspectCustomCode('');
-                                      setInspectDraftHighlight(parsed.highlight);
+                                      setInspectDraftHighlight(
+                                        parsed.highlight === 'red' ? 'red' : null
+                                      );
                                     } else {
-                                      setInspectDraftCode('__CUSTOM__');
-                                      setInspectCustomCode(parsed.label);
-                                      setInspectDraftHighlight(parsed.highlight);
+                                      setInspectDraftCode('');
+                                      setInspectCustomCode('');
+                                      setInspectDraftHighlight(null);
                                     }
                                     setInspectTarget('template');
                                     setInspectCell({ staffId: staff.id, day: w.day });
@@ -3897,13 +3897,25 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
 
             <div className="space-y-1.5">
               <div className="text-[11px] font-semibold text-slate-500">
-                근무 선택 <span className="font-normal">(휴무·연차·교육 선택 시 즉시 반영)</span>
+                근무 선택{' '}
+                <span className="font-normal">
+                  {inspectTarget === 'template'
+                    ? '(휴무 선택 시 즉시 반영)'
+                    : '(휴무·연차·교육 선택 시 즉시 반영)'}
+                </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {SHIFT_PRESETS.map((p) => {
+                {(inspectTarget === 'template'
+                  ? [
+                      { code: '', label: '휴무' },
+                      { code: '주', label: '주간' },
+                      { code: '야', label: '야간' },
+                    ]
+                  : SHIFT_PRESETS
+                ).map((p) => {
                   const isImmediateOff = p.code === '';
-                  const isImmediateLeave = p.code === '연차';
-                  const isImmediateTraining = p.code === '교육';
+                  const isImmediateLeave = inspectTarget !== 'template' && p.code === '연차';
+                  const isImmediateTraining = inspectTarget !== 'template' && p.code === '교육';
                   const isSelected =
                     !isImmediateOff && !isImmediateLeave && !isImmediateTraining && inspectDraftCode === p.code;
                   return (
@@ -3948,68 +3960,72 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     </button>
                   );
                 })}
-                {customShiftCodes.map((code) => {
-                  const isSelected = inspectDraftCode === code;
-                  return (
-                    <div
-                      key={`custom-${code}`}
-                      className={`inline-flex items-center rounded-lg border transition-colors overflow-hidden ${
-                        isSelected
-                          ? 'border-indigo-600 bg-indigo-600 text-white'
-                          : 'border-indigo-200 bg-indigo-50/40 text-indigo-950 hover:border-indigo-500 hover:bg-indigo-50'
+                {inspectTarget !== 'template' && (
+                  <>
+                    {customShiftCodes.map((code) => {
+                      const isSelected = inspectDraftCode === code;
+                      return (
+                        <div
+                          key={`custom-${code}`}
+                          className={`inline-flex items-center rounded-lg border transition-colors overflow-hidden ${
+                            isSelected
+                              ? 'border-indigo-600 bg-indigo-600 text-white'
+                              : 'border-indigo-200 bg-indigo-50/40 text-indigo-950 hover:border-indigo-500 hover:bg-indigo-50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (inspectDraftCode !== code) {
+                                setInspectDraftHighlight(null);
+                              }
+                              setInspectDraftCode(code);
+                              setInspectCustomCode('');
+                            }}
+                            className="pl-2.5 pr-1.5 py-1.5 text-xs font-bold"
+                          >
+                            {code}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${code} 삭제`}
+                            title={`${code} 목록에서 삭제`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteCustomShiftCode(code);
+                            }}
+                            className={`pr-1.5 pl-0.5 py-1.5 text-xs opacity-70 hover:opacity-100 ${
+                              isSelected ? 'text-white' : 'text-indigo-700 hover:text-rose-600'
+                            }`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                    <input
+                      type="text"
+                      value={inspectCustomCode}
+                      onFocus={() => {
+                        if (inspectDraftCode !== '__CUSTOM__') {
+                          setInspectDraftHighlight(null);
+                          setInspectDraftCode('__CUSTOM__');
+                        }
+                      }}
+                      onChange={(e) => {
+                        if (inspectDraftCode !== '__CUSTOM__') {
+                          setInspectDraftHighlight(null);
+                        }
+                        setInspectDraftCode('__CUSTOM__');
+                        setInspectCustomCode(e.target.value.slice(0, 16));
+                      }}
+                      placeholder="직접 입력 (예: 6-7)"
+                      className={`min-h-[34px] w-32 px-2.5 py-1 rounded-lg text-xs border focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                        inspectDraftCode === '__CUSTOM__' ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-200 bg-white'
                       }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (inspectDraftCode !== code) {
-                            setInspectDraftHighlight(null);
-                          }
-                          setInspectDraftCode(code);
-                          setInspectCustomCode('');
-                        }}
-                        className="pl-2.5 pr-1.5 py-1.5 text-xs font-bold"
-                      >
-                        {code}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`${code} 삭제`}
-                        title={`${code} 목록에서 삭제`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDeleteCustomShiftCode(code);
-                        }}
-                        className={`pr-1.5 pl-0.5 py-1.5 text-xs opacity-70 hover:opacity-100 ${
-                          isSelected ? 'text-white' : 'text-indigo-700 hover:text-rose-600'
-                        }`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-                <input
-                  type="text"
-                  value={inspectCustomCode}
-                  onFocus={() => {
-                    if (inspectDraftCode !== '__CUSTOM__') {
-                      setInspectDraftHighlight(null);
-                      setInspectDraftCode('__CUSTOM__');
-                    }
-                  }}
-                  onChange={(e) => {
-                    if (inspectDraftCode !== '__CUSTOM__') {
-                      setInspectDraftHighlight(null);
-                    }
-                    setInspectDraftCode('__CUSTOM__');
-                    setInspectCustomCode(e.target.value.slice(0, 16));
-                  }}
-                  placeholder="직접 입력 (예: 6-7)"
-                  className={`min-h-[34px] w-32 px-2.5 py-1 rounded-lg text-xs border focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
-                    inspectDraftCode === '__CUSTOM__' ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-200 bg-white'
-                  }`}
-                />
+                    />
+                  </>
+                )}
               </div>
             </div>
 
@@ -4018,25 +4034,37 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 강조 색상 <span className="font-normal">(선택 사항)</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { hl: 'red', label: '빨강' },
-                    { hl: 'blue', label: '파랑' },
-                    { hl: 'slash', label: '빗금' },
-                    { hl: null, label: '색상 해제' },
-                  ] as Array<{ hl: ShiftHighlight; label: string }>
+                {(inspectTarget === 'template'
+                  ? ([
+                      { hl: 'red', label: '빨강' },
+                      { hl: null, label: '색상해제' },
+                    ] as Array<{ hl: ShiftHighlight; label: string }>)
+                  : ([
+                      { hl: 'red', label: '빨강' },
+                      { hl: 'blue', label: '파랑' },
+                      { hl: 'slash', label: '빗금' },
+                      { hl: null, label: '색상 해제' },
+                    ] as Array<{ hl: ShiftHighlight; label: string }>)
                 ).map((item) => {
-                  const isDayShift = activeInspectCode === '주';
-                  const isNightOrUnitShift =
-                    activeInspectCode === '야' ||
-                    SHIFT_PRESETS.some((preset) => preset.category === 'unit' && preset.code === activeInspectCode);
                   const isAllowed =
-                    activeInspectCode !== '' &&
-                    (isDayShift
-                      ? item.hl === 'red' || item.hl === 'blue' || item.hl === null
-                      : isNightOrUnitShift
-                        ? item.hl === 'red' || item.hl === null
-                        : true);
+                    inspectTarget === 'template'
+                      ? activeInspectCode === '주' || activeInspectCode === '야'
+                      : (() => {
+                          const isDayShift = activeInspectCode === '주';
+                          const isNightOrUnitShift =
+                            activeInspectCode === '야' ||
+                            SHIFT_PRESETS.some(
+                              (preset) => preset.category === 'unit' && preset.code === activeInspectCode
+                            );
+                          return (
+                            activeInspectCode !== '' &&
+                            (isDayShift
+                              ? item.hl === 'red' || item.hl === 'blue' || item.hl === null
+                              : isNightOrUnitShift
+                                ? item.hl === 'red' || item.hl === null
+                                : true)
+                          );
+                        })();
                   const active = isAllowed && inspectDraftHighlight === item.hl;
                   return (
                     <button
