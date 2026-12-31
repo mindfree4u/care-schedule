@@ -2045,9 +2045,9 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[36px] lg:left-[28px] z-30 bg-slate-200 border border-slate-300 px-1.5 lg:px-1 py-2 text-center font-bold text-slate-800 lg:text-[11px] min-w-[90px] lg:min-w-[82px] sticky-col-shadow"
+                  className="sticky left-[36px] lg:left-[28px] z-30 bg-slate-200 border border-slate-300 px-1 lg:px-0.5 py-2 text-center font-bold text-slate-800 lg:text-[10.5px] w-[82px] min-w-[82px] max-w-[82px] lg:w-[72px] lg:min-w-[72px] lg:max-w-[72px] whitespace-nowrap sticky-col-shadow"
                 >
-                  성명 / 행 도구
+                  성명/행도구
                 </th>
                 {weekdays.map((w) => {
                   const isHol = holidays.includes(w.day) && w.dow !== 0 && w.dow !== 6;
@@ -2132,10 +2132,10 @@ export const AdminScheduleView: React.FC<AdminScheduleViewProps> = ({
                     <td className={`sticky left-0 z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 lg:px-0.5 py-2 lg:py-1.5 text-center font-bold text-slate-800 lg:text-[11px]`}>
                       {staff.id}
                     </td>
-                    <td className={`sticky left-[36px] lg:left-[28px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-1.5 lg:px-1 py-1.5 text-left font-bold text-slate-900 lg:text-[11px] sticky-col-shadow`}>
-                      <div className="flex items-center justify-between">
+                    <td className={`sticky left-[36px] lg:left-[28px] z-10 ${groupTheme.bgHeader} border border-slate-300 px-1 lg:px-0.5 py-1.5 text-left font-bold text-slate-900 lg:text-[11px] w-[82px] min-w-[82px] max-w-[82px] lg:w-[72px] lg:min-w-[72px] lg:max-w-[72px] sticky-col-shadow`}>
+                      <div className="flex items-center justify-between gap-0.5">
                         <span
-                          className="truncate max-w-[72px] lg:max-w-[64px]"
+                          className="truncate max-w-[58px] lg:max-w-[52px]"
                           title={`${displayName} · 조기출근 ${redCount}회`}
                         >
                           {displayName}
