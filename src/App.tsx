@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -122,6 +122,11 @@ function writeCachedSchedulesMap(map: Record<string, MonthlySchedule>): void {
   }
 }
 
+function getCurrentYearMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -144,7 +149,8 @@ export default function App() {
     return result;
   });
 
-  const [selectedYearMonth, setSelectedYearMonth] = useState<string>(SEED_DECEMBER_2026.yearMonth);
+  const [selectedYearMonth, setSelectedYearMonth] = useState<string>(() => getCurrentYearMonth());
+  const hasUserSelectedMonthRef = useRef(false);
 
   const [favoriteStaffId, setFavoriteStaffId] = useState<number | null>(() => {
     try {
@@ -307,7 +313,19 @@ export default function App() {
         });
         setMonthsMap(nextMap);
         writeCachedSchedulesMap(cacheMap);
-        setSelectedYearMonth((prev) => (nextMap[prev] ? prev : docs[0].yearMonth));
+        const currentYm = getCurrentYearMonth();
+        setSelectedYearMonth((prev) => {
+          if (hasUserSelectedMonthRef.current && nextMap[prev]) {
+            return prev;
+          }
+          if (nextMap[currentYm]) {
+            return currentYm;
+          }
+          if (nextMap[prev]) {
+            return prev;
+          }
+          return docs[0].yearMonth;
+        });
       },
       () => {
         // Error already logged and surfaced via ErrorBoundary / handleFirestoreError
@@ -330,13 +348,17 @@ export default function App() {
   }, [monthsMap]);
 
   const currentSchedule: FirestoreMonthDoc = useMemo(() => {
+    const latestDoc = Object.values(monthsMap).sort((a, b) =>
+      b.yearMonth.localeCompare(a.yearMonth)
+    )[0];
     return (
       monthsMap[selectedYearMonth] ||
-      Object.values(monthsMap)[0] || { ...SEED_DECEMBER_2026, ownerUid: '', editorUids: [] }
+      latestDoc || { ...SEED_DECEMBER_2026, ownerUid: '', editorUids: [] }
     );
   }, [monthsMap, selectedYearMonth]);
 
   const handleSelectMonth = (ym: string) => {
+    hasUserSelectedMonthRef.current = true;
     setSelectedYearMonth(ym);
     const maxDays = getDaysInYearMonth(ym);
     setSelectedDailyDate((prev) => Math.min(Math.max(1, prev), maxDays));
@@ -519,6 +541,7 @@ export default function App() {
     };
 
     const existed = await recreateMonthInFirestore(created, firebaseUser.uid);
+    hasUserSelectedMonthRef.current = true;
     setSelectedYearMonth(params.yearMonth);
     showToast(
       `${formatYearMonthLabel(params.yearMonth)} 근무표가 ${
